@@ -8,18 +8,18 @@
 
 ## 1. Summary
 
-Route Throttler is a small Laravel package that provides route-level request
-throttling on top of Laravel's built-in `Illuminate\Cache\RateLimiter`.
+Route Throttler is a small Laravel package that provides named, route-level
+request throttling on top of Laravel's built-in `Illuminate\Cache\RateLimiter`.
 
 The package exposes:
 
-- a `route-throttler` middleware alias that can be attached to routes and
-  route groups;
-- a publishable `config/route-throttler.php` file with `key`, `max_attempts`,
-  and `window_seconds` options;
+- a `route-throttler` middleware alias that selects a named throttler;
+- a publishable `config/route-throttler.php` file defining shared defaults and
+  named throttlers;
+- optional per-route overrides configured under each throttler's `routes` key;
 - built-in key strategies plus contract-based custom resolvers for key,
   maximum attempts, and window duration;
-- a contract-based custom response for blocked requests;
+- a contract-based custom routes resolver and a contract-based custom response;
 - standard Laravel rate-limit behavior: `429 Too Many Attempts` responses and
   `X-RateLimit-*` / `Retry-After` headers.
 
@@ -32,13 +32,12 @@ application's configured cache store.
 
 ## 2. Goals
 
-- Allow a route to be throttled by adding middleware in the route definition.
+- Allow a route to be throttled by adding middleware with a named throttler.
 - Support two built-in identity strategies: client IP and authenticated user.
-- Make the request budget and window configurable globally and per route.
-- Allow applications to replace key, max-attempts, and window behavior by
-  assigning a contract implementation to the same config value.
-- Allow applications to customize the blocked response with a contract
-  implementation.
+- Define named throttler profiles and route-specific overrides in configuration.
+- Allow a throttler to contain multiple limits that a request must all pass.
+- Allow applications to replace key, max-attempts, window, route-override, and
+  response behavior with contract implementations.
 - Reuse Laravel's `RateLimiter` and exception/response conventions.
 - Keep the package small, predictable, and compatible with route/config caching.
 
@@ -46,10 +45,9 @@ application's configured cache store.
 
 The initial version does **not** include:
 
-- named limiter profiles or presets;
+- wildcard or pattern-based route keys in the `routes` configuration;
 - closure-based resolver configuration (custom behavior must be implemented as
   classes implementing the package contracts);
-- multiple simultaneous limits per middleware instance;
 - weighted limits, quotas, or billing-style counters;
 - a database driver, dashboard, or Artisan commands.
 
@@ -62,70 +60,109 @@ These can be added later without breaking the public API described here.
 The service provider registers the alias `route-throttler` for
 `P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests`.
 
-Minimal usage:
+The middleware must be referenced by alias, with a throttler name:
 
 ```php
 use Illuminate\Support\Facades\Route;
 
-Route::get('/reports', ReportController::class)
-    ->middleware('route-throttler');
+Route::get('/registration', RegistrationController::class)
+    ->middleware('route-throttler:registration');
 ```
-
-The middleware may also be referenced by class:
-
-```php
-use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
-
-Route::get('/reports', ReportController::class)
-    ->middleware(ThrottleRouteRequests::class);
-```
-
-### 4.2 Per-route overrides
-
-The middleware accepts up to three optional, positional parameters:
-
-```php
-Route::post('/login', LoginController::class)
-    ->middleware('route-throttler:ip,5,60');
-```
-
-Parameter order:
-
-| Position | Parameter        | Example                                         | Falls back to config key |
-|----------|------------------|-------------------------------------------------|--------------------------|
-| 1        | `key`            | `ip`, `user`, or a `KeyResolver` class          | `key`                    |
-| 2        | `max_attempts`   | `5` or a `MaxAttemptsResolver` class            | `max_attempts`           |
-| 3        | `window_seconds` | `60` or a `WindowSecondsResolver` class         | `window_seconds`         |
 
 Rules:
 
-- An explicitly provided parameter takes precedence over the corresponding
-  config value.
-- Omitted or empty parameters fall back to the published configuration.
-- Each value goes through the same validation gate as config values:
-  - `key` accepts `ip`, `user`, or a class/container binding implementing
-    `KeyResolver`;
-  - `max_attempts` and `window_seconds` accept an integer, an integer-valued
-    numeric string, or a class/container binding implementing their resolver
-    contract.
-- Invalid values must throw `InvalidArgumentException` before the request is
-  passed to the application.
+- The throttler name is required.
+- The name must exist in the `throttlers` configuration.
+- The throttler name is the only supported positional parameter.
+- Additional positional parameters are not supported and must throw
+  `InvalidArgumentException`.
+- Referencing the middleware by class is not part of the public API.
 
-Examples:
+A missing name, an unknown name, or extra parameters must fail loudly before the
+request reaches the application.
+
+### 4.2 Named throttlers and per-route overrides
+
+Named throttlers are defined under `throttlers` in the configuration file. A
+throttler is either:
+
+- one definition entry; or
+- a list of definition entries that a request must all pass.
+
+Each base definition inherits the shared `defaults` and may define its own
+`routes`. Each route override is a list of one or more entries. Each resulting
+entry has its own bucket. Route overrides are resolved independently for each
+base definition.
 
 ```php
-// Uses config values for every option.
-->middleware('route-throttler');
-
-// Uses the built-in "user" key and the configured max/window.
-->middleware('route-throttler:user');
-
-// Uses "ip" with 10 attempts per 30 seconds.
-->middleware('route-throttler:ip,10,30');
-
-// Uses a custom key resolver for this route only.
-->middleware('route-throttler:'.TenantKeyResolver::class);
+Route::get('/registration', RegistrationController::class)
+    ->middleware('route-throttler:registration');
 ```
+
+```php
+Route::name('admin.')
+    ->resource('users', UserController::class)
+    ->middleware('route-throttler:admin');
+```
+
+In the second example, routes such as `admin.users.index` are matched against
+the `admin` throttler's `routes` configuration.
+
+#### Route override matching
+
+A `routes` map can be keyed by:
+
+- **route name** — for example `admin.users.index`;
+- **HTTP method + `_` + route URI** — for example `POST_users`;
+- **route URI only** — for example `users`.
+
+The URI is Laravel's matched route URI (for example `users/{user}`), without a
+leading slash. The HTTP method is uppercase.
+
+Matching precedence is:
+
+1. exact route name;
+2. `METHOD_uri`;
+3. `uri`.
+
+Only the first matching key is used. If no key matches, the base definition is
+used.
+
+For example:
+
+```php
+'throttlers' => [
+    'admin' => [
+        'key' => 'user',
+        'max_attempts' => 100,
+        'window_seconds' => 60,
+        'routes' => [
+            'admin.users.index' => [
+                [
+                    'max_attempts' => 120,
+                    // Inherits key and window_seconds from the parent entry.
+                ],
+            ],
+            'POST_users' => [
+                [
+                    'max_attempts' => 3,
+                    'window_seconds' => 60,
+                ],
+            ],
+        ],
+    ],
+],
+```
+
+When a route override matches, its list **replaces that base entry** for the
+request. It is not added on top of the base entry. Each override entry inherits
+any value it does not define from the matched base entry (including values
+inherited from `defaults`). All entries in a matched override list must pass.
+
+If a base definition's `routes` value is a class/container binding implementing
+`RoutesResolver`, the resolver returns the override entries for the current
+request instead of using a static map. Returning an empty list means the base
+definition applies.
 
 ### 4.3 Configuration file
 
@@ -138,44 +175,83 @@ The package ships `config/route-throttler.php` and merges it under the
 
 declare(strict_types=1);
 
-use App\RouteThrottling\PlanMaxAttemptsResolver;
-use App\RouteThrottling\PlanWindowSecondsResolver;
-
 return [
+    /*
+     * The values that every throttler entry inherits.
+     */
+    'defaults' => [
+        /*
+         * "ip", "user", or a class-string/container binding implementing
+         * P4scu41\RouteThrottler\Contracts\KeyResolver.
+         */
+        'key' => env('ROUTE_THROTTLER_KEY', 'ip'),
+
+        /*
+         * Integer >= 1, integer-valued numeric string, or a class-string/container
+         * binding implementing MaxAttemptsResolver.
+         */
+        'max_attempts' => env('ROUTE_THROTTLER_MAX_ATTEMPTS', 60),
+
+        /*
+         * Integer >= 1, integer-valued numeric string, or a class-string/container
+         * binding implementing WindowSecondsResolver.
+         */
+        'window_seconds' => env('ROUTE_THROTTLER_WINDOW_SECONDS', 60),
+
+        /*
+         * null, or a class-string/container binding implementing RateLimitResponse.
+         */
+        'response' => null,
+    ],
 
     /*
-     * "ip", "user", or a class-string/container binding implementing
-     * P4scu41\RouteThrottler\Contracts\KeyResolver.
+     * The throttlers, by name. A throttler is one entry, or a list of entries
+     * that a request must all pass. Each entry takes defaults and "routes".
+     * Each "routes" entry has its own bucket.
      */
-    'key' => env('ROUTE_THROTTLER_KEY', 'ip'),
-
-    /*
-     * Integer >= 1, integer-valued numeric string, or a class-string/container
-     * binding implementing MaxAttemptsResolver.
-     */
-    'max_attempts' => env('ROUTE_THROTTLER_MAX_ATTEMPTS', 60),
-
-    /*
-     * Integer >= 1, integer-valued numeric string, or a class-string/container
-     * binding implementing WindowSecondsResolver.
-     */
-    'window_seconds' => env('ROUTE_THROTTLER_WINDOW_SECONDS', 60),
-
-    /*
-     * null, or a class-string/container binding implementing RateLimitResponse.
-     */
-    'response' => null,
-
+    'throttlers' => [
+        'login' => [
+            'max_attempts' => 3,
+        ],
+        'registration' => [
+            'max_attempts' => 5,
+            'window_seconds' => 120,
+        ],
+        'api' => [
+            // Multiple entries: a request must pass all of them.
+            [
+                'max_attempts' => 60,
+                'window_seconds' => 60,
+            ],
+            [
+                'key' => 'user',
+                'max_attempts' => 1000,
+                'window_seconds' => 3600,
+            ],
+        ],
+        'admin' => [
+            'key' => 'user',
+            'max_attempts' => 100,
+            'window_seconds' => 60,
+            'routes' => [
+                'admin.users.index' => [
+                    [
+                        'max_attempts' => 120,
+                    ],
+                ],
+                'POST_users' => [
+                    [
+                        'max_attempts' => 3,
+                        'window_seconds' => 60,
+                    ],
+                ],
+            ],
+        ],
+    ],
 ];
 ```
 
-Example using custom resolvers with the standard config keys:
-
-```php
-'key' => \App\RouteThrottling\TenantKeyResolver::class,
-'max_attempts' => PlanMaxAttemptsResolver::class,
-'window_seconds' => PlanWindowSecondsResolver::class,
-```
+A definition entry accepts:
 
 | Key              | Accepted forms                                                       | Default |
 |------------------|----------------------------------------------------------------------|---------|
@@ -183,6 +259,15 @@ Example using custom resolvers with the standard config keys:
 | `max_attempts`   | integer `>= 1`, integer-valued numeric string, or class/binding implementing `MaxAttemptsResolver` | `60` |
 | `window_seconds` | integer `>= 1`, integer-valued numeric string, or class/binding implementing `WindowSecondsResolver` | `60` |
 | `response`       | `null` or class/binding implementing `RateLimitResponse`             | `null`  |
+| `routes`         | array map or class/binding implementing `RoutesResolver`             | absent  |
+
+- `defaults` accepts `key`, `max_attempts`, `window_seconds`, and `response`.
+  It does not accept `routes`.
+- A base entry inherits any missing values from `defaults`.
+- A route override entry inherits any missing values from its base entry.
+- Route override entries do not accept their own `routes` key.
+- An empty array for a named throttler is a single entry that inherits
+  `defaults`.
 
 Custom classes are resolved through Laravel's service container, so constructor
 dependency injection and interface bindings are supported. The configured value
@@ -322,6 +407,62 @@ final class PlanWindowSecondsResolver implements WindowSecondsResolver
 
 The returned value must be greater than or equal to `1`.
 
+#### Routes resolver
+
+Contract: `P4scu41\RouteThrottler\Contracts\RoutesResolver`
+
+```php
+namespace P4scu41\RouteThrottler\Contracts;
+
+use Illuminate\Http\Request;
+
+interface RoutesResolver
+{
+    /**
+     * Resolve the route-specific override entries for the request.
+     *
+     * Each returned entry overrides the parent base entry. An empty array
+     * means no route override applies and the base entry is used.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function resolve(Request $request): array;
+}
+```
+
+Example:
+
+```php
+namespace App\RouteThrottling;
+
+use App\Models\RouteLimit;
+use Illuminate\Http\Request;
+use P4scu41\RouteThrottler\Contracts\RoutesResolver;
+
+final class DatabaseRoutesResolver implements RoutesResolver
+{
+    public function resolve(Request $request): array
+    {
+        return RouteLimit::query()
+            ->where('route_name', $request->route()?->getName())
+            ->get()
+            ->map(fn (RouteLimit $limit): array => [
+                'max_attempts' => $limit->max_attempts,
+                'window_seconds' => $limit->window_seconds,
+            ])
+            ->all();
+    }
+}
+```
+
+```php
+'routes' => \App\RouteThrottling\DatabaseRoutesResolver::class,
+```
+
+A routes resolver returns the override entries directly; it does not return the
+static route-key map. Each returned entry is merged with the parent base entry
+using the same inheritance rules as static overrides.
+
 ### 4.5 Custom blocked response
 
 Contract: `P4scu41\RouteThrottler\Contracts\RateLimitResponse`
@@ -347,6 +488,7 @@ namespace P4scu41\RouteThrottler\Support;
 final readonly class RateLimitContext
 {
     public function __construct(
+        public string $throttler,
         public int $maxAttempts,
         public int $remaining,
         public int $retryAfter,
@@ -355,7 +497,8 @@ final readonly class RateLimitContext
 }
 ```
 
-- `maxAttempts` is the effective limit for the request.
+- `throttler` is the name passed to the middleware.
+- `maxAttempts` is the effective limit of the entry that blocked the request.
 - `remaining` is `0` for blocked requests.
 - `retryAfter` is the number of seconds until the window resets, with a
   minimum of `1`.
@@ -377,6 +520,7 @@ final class JsonRateLimitResponse implements RateLimitResponse
     {
         return response()->json([
             'message' => 'Too many requests.',
+            'throttler' => $context->throttler,
             'retry_after' => $context->retryAfter,
         ], 429);
     }
@@ -400,6 +544,9 @@ Behavior:
 - If `response` is `null`, the middleware throws
   `Illuminate\Http\Exceptions\ThrottleRequestsException`, preserving Laravel's
   default HTML/JSON `429` behavior.
+
+The effective response class can come from `defaults`, a throttler entry, or a
+route override entry. The most specific definition wins.
 
 ## 5. Key resolution
 
@@ -443,30 +590,53 @@ Rules:
 - The resolver may return any identity (user ID, tenant ID, API-token hash,
   etc.). Do not return a full cache key; the package hashes and scopes it.
 
-### 5.4 Bucket scope
+### 5.4 Route identity and bucket scope
 
-Limits are scoped to the matched route, not globally to the application. The
-bucket is derived from:
+Limits are scoped to the matched route and the named throttler, not globally to
+the application.
 
-- HTTP method;
-- route domain;
-- matched route URI (the route pattern, so dynamic parameters share a bucket);
+#### Route identity
+
+The route identity used in the cache key is:
+
+1. the route name, when the matched route has one;
+2. otherwise, `HTTP method + "|" + route URI`.
+
+If no route is available, use `HTTP method + "|" + request path`.
+
+Examples:
+
+- named route: `admin.users.index`;
+- unnamed route: `GET|users/{user}`.
+
+#### Bucket key
+
+The bucket is derived from:
+
+- named throttler;
+- position of the effective limit entry within that throttler;
+- route domain (empty string when the route has no domain);
+- route identity;
 - resolved key strategy (`ip`, `user`, or `custom:{configured-key-value}`);
 - resolved identifier.
 
 Conceptual cache key:
 
 ```text
-route-throttler:{sha1(method|domain|route-uri|key-strategy|identifier)}
+route-throttler:{sha1(throttler|limit-index|domain|route-identity|key-strategy|identifier)}
 ```
 
-If no route is available, use the request path in place of the route URI.
+The named throttler is always part of the cache key, so two throttlers applied
+to the same route never share a bucket. The limit index separates multiple
+entries within one throttler. The route domain keeps identical paths on
+different domains isolated.
 
 Consequences:
 
 - `GET /users/1` and `GET /users/2` share a bucket for the same client.
 - `GET /users/1` and `POST /users/1` are separate buckets.
-- Two different routes never share a bucket, even when using the same config.
+- The same path on different domains uses separate buckets.
+- Two named throttlers never share a bucket, even on the same route.
 - Changing the configured key resolver starts a separate bucket, because the
   configured key value is part of the key strategy.
 
@@ -477,32 +647,34 @@ hash the composed signature.
 
 For each request passing through the middleware:
 
-1. Build the effective values:
-   - start with `config('route-throttler')`;
-   - replace a value with the corresponding middleware parameter when one is
-     explicitly provided.
-2. Pass the effective `key` through the validation gate:
-   - `ip` and `user` select the built-in strategy;
-   - anything else must resolve to a `KeyResolver`.
-3. Pass the effective `max_attempts` through the validation gate:
-   - an integer or integer-valued numeric string is used directly;
-   - anything else must resolve to a `MaxAttemptsResolver`.
-4. Pass the effective `window_seconds` through the validation gate:
-   - an integer or integer-valued numeric string is used directly;
-   - anything else must resolve to a `WindowSecondsResolver`.
-5. Validate all resolved values:
-   - key identity must be a non-empty string;
-   - max attempts and window seconds must be `>= 1`.
-6. Build the scoped cache key.
-7. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)`.
-8. If the limit is exceeded:
-   - do **not** increment the counter;
+1. Read the throttler name from the middleware parameter.
+   - Missing, unknown, or extra parameters are invalid.
+2. Load the named throttler definition and merge every base entry with
+   `defaults`.
+3. For each base entry, resolve its effective limit set:
+   - if `routes` is an array, find the most specific matching route key;
+   - if `routes` is a `RoutesResolver`, resolve the override entries;
+   - if an override list is returned, use it instead of the base entry;
+   - otherwise use the base entry.
+4. Merge each override entry with its parent base entry, excluding `routes`.
+5. Pass every effective `key`, `max_attempts`, `window_seconds`, and `response`
+   value through the validation gate described in section 8.
+6. Build one bucket per effective limit entry:
+   - include the throttler name;
+   - include the effective limit index;
+   - include the route identity;
+   - include the key strategy and resolved identifier.
+7. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)` for every entry
+   before incrementing any counter.
+8. If any limit is exceeded:
+   - do **not** increment any counter;
+   - select the first blocking entry in configuration order;
    - calculate `$retryAfter = max(1, $limiter->availableIn($key))`;
    - build a `RateLimitContext`;
    - return the configured `RateLimitResponse` when available, or throw
      `Illuminate\Http\Exceptions\ThrottleRequestsException`;
    - merge rate-limit headers as described in section 7.
-9. Otherwise call `RateLimiter::hit($key, $windowSeconds)`.
+9. Otherwise call `RateLimiter::hit($key, $windowSeconds)` for every entry.
 10. Pass the request to the next middleware/controller.
 11. Add success rate-limit headers to the response.
 
@@ -510,14 +682,14 @@ Resolvers are resolved from the container once per request and receive the
 current request. A resolver must be deterministic for the duration of that
 request; the middleware calls each configured resolver at most once.
 
-The counter is incremented **before** the downstream request runs, matching
+The counters are incremented **before** the downstream request runs, matching
 Laravel's throttle middleware semantics. A failed downstream request still
-consumes an attempt. Requests rejected with `429` do not consume an attempt and
-therefore do not extend the lockout window.
+consumes an attempt from every entry. Requests rejected with `429` do not
+consume an attempt and therefore do not extend the lockout window.
 
-Exactly `max_attempts` requests are allowed per window. For example, with
-`max_attempts = 5`, requests 1–5 pass and request 6 is rejected until the
-window expires.
+Exactly `max_attempts` requests are allowed per window for each effective limit
+entry. For example, with `max_attempts = 5`, requests 1–5 pass and request 6 is
+rejected until the window expires.
 
 ## 7. HTTP contract
 
@@ -534,6 +706,10 @@ X-RateLimit-Remaining: 4
 `X-RateLimit-Remaining` is calculated after the current request has consumed
 an attempt and must never be negative.
 
+When a throttler has multiple effective limit entries, the headers represent
+the most restrictive entry, i.e. the entry with the lowest remaining value.
+Ties use the first entry in configuration order.
+
 ### 7.2 Blocked requests
 
 By default, the middleware throws `ThrottleRequestsException`, letting Laravel
@@ -548,6 +724,7 @@ Retry-After: 42
 X-RateLimit-Reset: 1765552800
 ```
 
+- The header values come from the entry that blocked the request.
 - `Retry-After` is the whole number of seconds until the window resets, with a
   minimum of `1`.
 - `X-RateLimit-Reset` is the Unix timestamp at which the bucket becomes
@@ -564,8 +741,8 @@ The default package behavior must not introduce a custom error envelope for
 ## 8. Validation gate
 
 Every effective `key`, `max_attempts`, and `window_seconds` value passes through
-one validation gate, regardless of whether it came from the config file or a
-route middleware parameter.
+one validation gate, regardless of whether it came from `defaults`, a throttler
+entry, or a route override entry.
 
 ### 8.1 Accepted values
 
@@ -584,23 +761,34 @@ For `response`:
 - `null` selects the default exception behavior;
 - any other value must resolve to a `RateLimitResponse`.
 
-### 8.2 Failure behavior
+For `routes`:
+
+- `null` or absence selects no overrides;
+- an array is a static route-key map;
+- any other value must resolve to a `RoutesResolver`.
+
+### 8.2 Configuration validation
 
 Configuration and classes are validated on first use by the middleware.
 
 Invalid input includes:
 
+- a missing, unknown, or extra middleware parameter;
+- a throttler definition that is neither an entry nor a list of entries;
+- an unknown key inside `defaults`, a throttler entry, or an override entry;
+- `routes` in `defaults` or in a route override entry;
+- a static `routes` value that is not an array;
+- a route override value that is not a non-empty list of arrays;
 - an unknown built-in `key` value that cannot be resolved as a `KeyResolver`;
 - non-numeric, non-class values for `max_attempts` or `window_seconds`;
 - numeric values below `1`;
 - a class/binding that cannot be resolved;
-- a resolved object that does not implement the required contract;
-- a custom key resolver returning an empty string;
-- a custom max-attempts or window resolver returning a value below `1`.
+- a resolved object that does not implement the required contract.
 
 For invalid configuration or class contracts, throw `InvalidArgumentException`
-with a message naming the offending config key. For invalid values returned by
-a resolver at runtime, throw `UnexpectedValueException` naming the resolver.
+with a message naming the offending config path or throttler. For invalid values
+returned by a resolver at runtime, throw `UnexpectedValueException` naming the
+resolver.
 
 Do not silently substitute defaults for invalid explicit values. Missing config
 values fall back to the package defaults (`ip`, `60`, `60`) and the default
@@ -609,6 +797,17 @@ exception response.
 Custom response classes are instantiated only when a request is blocked. An
 invalid `response` class therefore fails on the first blocked request rather
 than on every request.
+
+### 8.3 Resolver result validation
+
+- `KeyResolver::resolve()` must return a non-empty string.
+- `MaxAttemptsResolver::resolve()` must return an integer `>= 1`.
+- `WindowSecondsResolver::resolve()` must return an integer `>= 1`.
+- `RoutesResolver::resolve()` must return a list of override arrays. An empty
+  list means no override applies.
+
+Native return types enforce scalar result types. Empty or out-of-range values
+throw `UnexpectedValueException`.
 
 ## 9. Laravel integration
 
@@ -644,6 +843,8 @@ Laravel's built-in throttle behavior and is acceptable for the initial version.
 - For `key = user`, ensure authentication middleware runs first. The same
   applies to custom resolvers that read `$request->user()` or other
   authentication state.
+- Route override matching relies on the route being resolved, so the middleware
+  must run after route resolution (normal Laravel route middleware behavior).
 - The middleware has no effect on console commands or queued jobs.
 
 ### 9.4 Composer requirements
@@ -669,23 +870,29 @@ src/
     KeyResolver.php
     MaxAttemptsResolver.php
     WindowSecondsResolver.php
+    RoutesResolver.php
     RateLimitResponse.php
   Http/
     Middleware/
       ThrottleRouteRequests.php
   Support/
     RateLimitContext.php
-    RateLimitKey.php          # "ip" | "user" enum/helper
-    ThrottleValueGate.php     # built-in vs class/binding validation
+    RateLimitKey.php             # "ip" | "user" enum/helper
+    ThrottleValueGate.php        # built-in vs class/binding validation
+    RouteOverrideMatcher.php     # route name / METHOD_uri / uri matching
+    ThrottlerDefinition.php      # resolved effective limit entry
   RouteThrottlerServiceProvider.php
 tests/
   Feature/
     ThrottleRouteRequestsTest.php
+    NamedThrottlersTest.php
+    RouteOverridesTest.php
     CustomResolversTest.php
     CustomResponseTest.php
   Unit/
     RateLimitConfigurationTest.php
     ThrottleValueGateTest.php
+    RouteOverrideMatcherTest.php
 ```
 
 The existing `RouteThrottler` class and facade may remain, but they are not part
@@ -696,44 +903,58 @@ supported surface.
 
 Feature tests must cover at least:
 
-1. Request passes while under the configured limit.
-2. The request at `max_attempts + 1` returns `429`.
-3. A blocked request includes `X-RateLimit-Limit`, `X-RateLimit-Remaining: 0`,
+1. The middleware alias works with `->middleware('route-throttler:registration')`.
+2. A missing throttler name throws `InvalidArgumentException`.
+3. An unknown throttler name throws `InvalidArgumentException`.
+4. Extra middleware parameters throw `InvalidArgumentException`.
+5. Request passes while under the configured limit.
+6. The request at `max_attempts + 1` returns `429`.
+7. A blocked request includes `X-RateLimit-Limit`, `X-RateLimit-Remaining: 0`,
    `Retry-After`, and `X-RateLimit-Reset`.
-4. A successful request includes `X-RateLimit-Limit` and the correct
+8. A successful request includes `X-RateLimit-Limit` and the correct
    `X-RateLimit-Remaining`.
-5. Different IP addresses have independent buckets.
-6. `key = user` isolates authenticated users from each other.
-7. `key = user` falls back to the IP for guests.
-8. `key = ip` treats authenticated and guest requests from the same IP as the
-   same identity.
-9. Route-level parameters override config values.
-10. Omitted middleware parameters use config values.
-11. The window resets after `window_seconds` elapse.
-12. Different routes do not share buckets.
-13. Invalid built-in `key`, numeric `max_attempts`, or numeric
-    `window_seconds` values throw `InvalidArgumentException`.
-14. The middleware alias is registered and usable with `->middleware('route-throttler')`.
-15. Config publishing works under the `route-throttler-config` tag.
-16. Setting `key` to a `KeyResolver` class uses the custom identity and
-    controls the bucket.
-17. Setting `max_attempts` to a `MaxAttemptsResolver` class controls how many
+9. Different IP addresses have independent buckets.
+10. `key = user` isolates authenticated users from each other.
+11. `key = user` falls back to the IP for guests.
+12. `key = ip` treats authenticated and guest requests from the same IP as the
+    same identity.
+13. The window resets after `window_seconds` elapse.
+14. Different named throttlers on the same route have independent buckets.
+15. Multiple entries in one throttler all apply and all must pass.
+16. Multiple entries in one throttler use independent buckets.
+17. A throttler with a single entry inherits missing values from `defaults`.
+18. A list of throttler entries each inherits missing values from `defaults`.
+19. A route override keyed by route name is used.
+20. A route override keyed by `METHOD_uri` is used.
+21. A route override keyed by URI only is used.
+22. Route-name matching takes precedence over `METHOD_uri` and URI matching.
+23. `METHOD_uri` matching takes precedence over URI-only matching.
+24. A matching route override replaces, rather than adds to, the base entry.
+25. A route override inherits unspecified values from its parent entry.
+26. A `RoutesResolver` returns override entries for the request.
+27. A `RoutesResolver` returning an empty list falls back to the base entry.
+28. Setting `key` to a `KeyResolver` class uses the custom identity.
+29. Setting `max_attempts` to a `MaxAttemptsResolver` class controls how many
     requests are allowed.
-18. Setting `window_seconds` to a `WindowSecondsResolver` class controls when
+30. Setting `window_seconds` to a `WindowSecondsResolver` class controls when
     the bucket resets.
-19. Custom resolvers may receive constructor dependencies from the container.
-20. A route middleware parameter may provide a custom resolver class and
-    override the config value.
-21. Built-in values continue to work when no custom class is configured.
-22. Integer-valued numeric strings are accepted for max attempts and window
+31. Custom resolvers may receive constructor dependencies from the container.
+32. Built-in values continue to work when no custom class is configured.
+33. Integer-valued numeric strings are accepted for max attempts and window
     seconds.
-23. A custom `RateLimitResponse` renders the blocked response.
-24. Standard rate-limit headers are merged into the custom response.
-25. Headers explicitly set by the custom response are not overwritten.
-26. A custom response may return a status other than `429`.
-27. Invalid custom resolver or response classes throw `InvalidArgumentException`.
-28. A resolver returning an empty key, or a max/window value below `1`, throws
+34. A custom `RateLimitResponse` renders the blocked response.
+35. Standard rate-limit headers are merged into the custom response.
+36. Headers explicitly set by the custom response are not overwritten.
+37. A custom response may return a status other than `429`.
+38. A route override can select a custom response class.
+39. Invalid custom resolver, routes resolver, or response classes throw
+    `InvalidArgumentException`.
+40. A resolver returning an empty key, or a max/window value below `1`, throws
     `UnexpectedValueException`.
+41. The bucket key includes the named throttler and the limit index.
+42. An unnamed route uses method and route URI as its route identity.
+43. A named route uses its route name as its route identity.
+44. The same route URI on different domains uses independent buckets.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -743,17 +964,24 @@ Reset the rate limiter or use a fresh cache between tests to prevent leakage.
 
 The package is complete when:
 
-- a Laravel application can install it and throttle a route with
-  `->middleware('route-throttler')` without additional setup;
-- `key`, `max_attempts`, and `window_seconds` are configurable through the
-  published config file;
-- each of those values accepts either its built-in form or a contract
-  implementation, with no separate resolver config keys;
-- route-level overrides work as specified, including resolver class overrides;
+- a Laravel application can throttle a route with
+  `->middleware('route-throttler:registration')`;
+- throttler names are required and resolved from the `throttlers` config;
+- each named throttler can be one entry or a list of entries that must all pass;
+- `defaults` are inherited by throttler entries and route overrides;
+- route overrides are selected by route name, `METHOD_uri`, or URI, with the
+  documented precedence;
+- `routes` supports both a static map and a `RoutesResolver` implementation;
+- `key`, `max_attempts`, and `window_seconds` accept either their built-in form
+  or a contract implementation, with no separate resolver config keys;
+- the named throttler, effective limit index, and route domain are part of the
+  cache key;
+- route identity uses the route name when available, otherwise HTTP method and
+  route URI;
 - IP and authenticated-user keys behave as specified, including the guest
   fallback;
-- custom key, max-attempts, window, and response classes are resolved from the
-  container;
+- custom key, max-attempts, window, routes, and response classes are resolved
+  from the container;
 - custom responses receive a populated `RateLimitContext` and can control the
   final response body, status, and headers;
 - allowed and blocked responses contain the expected headers and status;
@@ -766,9 +994,8 @@ The package is complete when:
 
 Potential follow-up features that must not change the v1 behavior:
 
-- named limiter profiles (for example `route-throttler:login`);
+- wildcard or pattern-based route override keys;
 - closure-based resolver configuration;
-- per-route response class selection;
-- multiple limits per middleware instance;
+- multiple named throttlers passed in one middleware invocation;
 - an explicit unlimited sentinel for max attempts;
-- support for weighted limits.
+- weighted limits.
