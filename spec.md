@@ -19,6 +19,8 @@ The package exposes:
 - optional per-route overrides configured under each throttler's `routes` key;
 - built-in key strategies plus contract-based custom resolvers for key,
   maximum attempts, and window duration;
+- an optional Sanctum access-token key strategy that requires
+  `laravel/sanctum` only when configured;
 - a `MaxAttempts::Unlimited` enum case for `max_attempts`;
 - a contract-based custom routes resolver and a contract-based custom response;
 - a `RequestThrottled` event dispatched whenever a request is rejected;
@@ -36,7 +38,10 @@ application's configured cache store.
 ## 2. Goals
 
 - Allow a route to be throttled by adding middleware with a named throttler.
-- Support two built-in identity strategies: client IP and authenticated user.
+- Support three built-in identity strategies: client IP, authenticated user,
+  and Sanctum access token.
+- Treat Sanctum as an optional integration: its classes are referenced only
+  when a throttler uses `key = sanctum`, and the package never requires it.
 - Define named throttler profiles and route-specific overrides in configuration.
 - Allow a throttler to contain multiple limits that a request must all pass.
 - Allow `max_attempts` to be set to `MaxAttempts::Unlimited` to disable that
@@ -94,8 +99,9 @@ request reaches the application.
 The service provider also registers the middleware in Laravel's middleware
 priority list immediately after
 `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`, so authenticated
-users are available to `key = user` even when a route lists the throttler before
-its `auth` middleware. Section 9.3 defines the ordering contract.
+users are available to `key = user` and Sanctum tokens to `key = sanctum` even
+when a route lists the throttler before its `auth` middleware. Section 9.3
+defines the ordering contract.
 
 ### 4.2 Named throttlers and per-route overrides
 
@@ -199,8 +205,9 @@ return [
      */
     'defaults' => [
         /*
-         * "ip", "user", or a class-string/container binding implementing
-         * P4scu41\RouteThrottler\Contracts\KeyResolver.
+         * "ip", "user", "sanctum", or a class-string/container binding
+         * implementing P4scu41\RouteThrottler\Contracts\KeyResolver.
+         * "sanctum" requires laravel/sanctum to be installed.
          */
         'key' => env('ROUTE_THROTTLER_KEY', 'ip'),
 
@@ -279,11 +286,25 @@ return [
 ];
 ```
 
+Applications with Sanctum can opt in by adding a token-scoped throttler to
+their published configuration:
+
+```php
+'api-token' => [
+    'key' => 'sanctum',
+    'max_attempts' => 300,
+    'window_seconds' => 60,
+],
+```
+
+The package's own default configuration never contains `key = sanctum`, so
+installing and booting the package does not require Sanctum.
+
 A definition entry accepts:
 
 | Key              | Accepted forms                                                       | Default |
 |------------------|----------------------------------------------------------------------|---------|
-| `key`            | `ip`, `user`, or class/binding implementing `KeyResolver`            | `ip`    |
+| `key`            | `ip`, `user`, `sanctum`, or class/binding implementing `KeyResolver` | `ip`    |
 | `max_attempts`   | integer `>= 1`, `MaxAttempts::Unlimited`, integer-valued numeric string, or class/binding implementing `MaxAttemptsResolver` | `60` |
 | `window_seconds` | integer `>= 1`, integer-valued numeric string, or class/binding implementing `WindowSecondsResolver` | `60` |
 | `response`       | `null` or class/binding implementing `RateLimitResponse`             | `null`  |
@@ -299,6 +320,8 @@ A definition entry accepts:
 - `MaxAttempts::Unlimited` is the canonical unlimited value for `max_attempts`.
   The exact string `unlimited` is also accepted and normalized to the enum case
   for environment-variable support. The value is not valid for any other option.
+- The `sanctum` key strategy is opt-in. The default configuration never uses it,
+  so applications without `laravel/sanctum` are unaffected.
 
 An entry with `max_attempts = MaxAttempts::Unlimited` is skipped entirely: it
 creates no bucket, consumes no counter, contributes no rate-limit headers, and
@@ -733,7 +756,52 @@ when a route lists `route-throttler` before `auth`, and `$request->user()` is
 populated. The IP fallback still applies to guests and to applications that
 override the default priority placement.
 
-### 5.3 Custom key resolver
+### 5.3 Built-in `key = sanctum`
+
+Use the Sanctum access token when one authenticated the request, with a
+fallback chain:
+
+1. **Persisted access token** — when the authenticated user's
+   `currentAccessToken()` returns an object with a non-empty primary key:
+   identifier `token:{id}`.
+2. **Authenticated user without a persisted token** — for example Sanctum's
+   `TransientToken` used by SPA cookie authentication, or any user model that
+   does not expose `currentAccessToken()`: identifier
+   `user:{auth identifier}`.
+3. **Guest** — identifier `ip:{ip}`.
+
+Only the token's primary key is used. The plaintext bearer token, its hash, and
+its abilities are never read by the package, stored, or included in the bucket.
+
+The resolved key strategy is `sanctum` for all three cases. The identifier
+prefix (`token:`, `user:`, `ip:`) keeps the fallback modes from producing
+colliding identifiers.
+
+Implementation rules:
+
+- `sanctum` is recognized as a built-in key value before class/binding
+  resolution.
+- The strategy must not type-hint or extend Sanctum classes. Detect the package
+  with `class_exists(\Laravel\Sanctum\Sanctum::class)` only when the strategy is
+  actually configured.
+- Resolve the user through `$request->user()`. Call `currentAccessToken()` only
+  when the user object exposes that method.
+- Read the token key through `getKey()` when the method exists; treat a null or
+  empty key as "no persisted token".
+- Cast the token key and the user identifier to strings.
+- Keep the availability check behind a small internal method or collaborator so
+  tests can exercise both the installed and absent paths without uninstalling
+  Sanctum.
+
+Authentication middleware must run before this strategy. The package's default
+priority placement after `AuthenticatesRequests` (section 9.3) covers
+`auth:sanctum` and any other guard implementing the contract.
+
+If the configuration uses `key = sanctum` and `laravel/sanctum` is not
+installed, boot validation fails with `InvalidArgumentException`. Applications
+that never configure `sanctum` do not need the package.
+
+### 5.4 Custom key resolver
 
 When `key` is a class or container binding that resolves to a `KeyResolver`, the
 middleware resolves the identity through that class.
@@ -741,11 +809,12 @@ middleware resolves the identity through that class.
 Rules:
 
 - The resolver result must be a non-empty string.
-- The custom resolver replaces the built-in `ip` / `user` behavior.
+- The custom resolver replaces the built-in `ip` / `user` / `sanctum`
+  behavior.
 - The resolver may return any identity (user ID, tenant ID, API-token hash,
   etc.). Do not return a full cache key; the package hashes and scopes it.
 
-### 5.4 Route identity and bucket scope
+### 5.5 Route identity and bucket scope
 
 Limits are scoped to the matched route and the named throttler, not globally to
 the application.
@@ -772,7 +841,8 @@ The bucket is derived from:
 - position of the effective limit entry within that throttler;
 - route domain (empty string when the route has no domain);
 - route identity;
-- resolved key strategy (`ip`, `user`, or `custom:{configured-key-value}`);
+- resolved key strategy (`ip`, `user`, `sanctum`, or
+  `custom:{configured-key-value}`);
 - resolved identifier.
 
 Conceptual cache key:
@@ -794,6 +864,8 @@ Consequences:
 - Two named throttlers never share a bucket, even on the same route.
 - Changing the configured key resolver starts a separate bucket, because the
   configured key value is part of the key strategy.
+- A Sanctum token and the same user's session authentication use different
+  identifier prefixes, so their buckets never collide.
 
 Buckets must not leak raw IP addresses or user identifiers into cache keys;
 hash the composed signature.
@@ -934,16 +1006,17 @@ entry, or a route override entry.
 
 | Option           | Built-in form                                                                 | Custom form                                      |
 |------------------|-------------------------------------------------------------------------------|--------------------------------------------------|
-| `key`            | `ip`, `user`                                                                  | class/binding implementing `KeyResolver`         |
+| `key`            | `ip`, `user`, `sanctum`                                                       | class/binding implementing `KeyResolver`         |
 | `max_attempts`   | integer `>= 1`, integer-valued numeric string, `MaxAttempts::Unlimited`, or the string `unlimited` | class/binding implementing `MaxAttemptsResolver` |
 | `window_seconds` | integer `>= 1` or integer-valued numeric string                               | class/binding implementing `WindowSecondsResolver` |
 
 A string is treated as a custom class/binding only when it is not one of the
-built-in forms for that option. `MaxAttempts::Unlimited` is recognized directly.
-The exact string `unlimited` is normalized to the enum case for environment
-variable support. Unlimited is valid only for `max_attempts`. Resolution
-failures, missing classes, and objects that do not implement the required
-contract are invalid.
+built-in forms for that option. `sanctum` is recognized as a built-in key value
+and is never resolved as a class. `MaxAttempts::Unlimited` is recognized
+directly. The exact string `unlimited` is normalized to the enum case for
+environment variable support. Unlimited is valid only for `max_attempts`.
+Resolution failures, missing classes, and objects that do not implement the
+required contract are invalid.
 
 For `response`:
 
@@ -973,6 +1046,10 @@ The package validates the complete configuration during
   required contract; the resolved object's request-time methods are not called.
 - Missing config values fall back to the package defaults (`ip`, `60`, `60`)
   and the default exception response before validation.
+- Sanctum is optional. Boot validation checks for
+  `Laravel\Sanctum\Sanctum` only when at least one definition resolves
+  `key = sanctum`. References from named throttlers that no route currently
+  uses still count, because all definitions are validated.
 
 Invalid configuration includes:
 
@@ -982,6 +1059,7 @@ Invalid configuration includes:
 - a static `routes` value that is not an array;
 - a route override value that is not a non-empty list of arrays;
 - an unknown built-in `key` value that cannot be resolved as a `KeyResolver`;
+- `key = sanctum` when `Laravel\Sanctum\Sanctum` is not installed;
 - non-numeric, non-class values for `max_attempts` or `window_seconds`;
 - numeric values below `1`;
 - `MaxAttempts::Unlimited` or the string `unlimited` on any option other than
@@ -1005,6 +1083,7 @@ The following checks happen while handling a request:
 - the throttler name must be present and defined;
 - extra middleware parameters are rejected;
 - route overrides and custom `RoutesResolver` results are matched and merged;
+- a `sanctum` key resolves a non-empty identifier through its fallback chain;
 - resolver return values are validated:
   - `KeyResolver::resolve()` must return a non-empty string;
   - `MaxAttemptsResolver::resolve()` must return an integer `>= 1` or
@@ -1095,8 +1174,8 @@ Illuminate\Auth\Middleware\Authorize
 
 Consequences:
 
-- For `key = user`, the authenticated user is available even when the route
-  lists `route-throttler` before `auth`.
+- For `key = user` or `key = sanctum`, the authenticated user is available even
+  when the route lists `route-throttler` before `auth`.
 - Blocked requests are rejected before model binding and authorization, so a
   throttled request does not perform binding or policy work.
 - Route identity and static route overrides require only the resolved route,
@@ -1145,6 +1224,14 @@ available, as it is in every Laravel application. It must not become a hard
 package dependency: the router fallback in section 9.3 keeps the package
 functional when the concrete kernel class is absent.
 
+`laravel/sanctum` is an optional integration and must never appear in the
+package's `require` section. It may be installed as a `require-dev` dependency
+so the package test suite can exercise real Sanctum tokens, and may be listed
+under `suggest` with a message such as `Required for the "sanctum" key
+strategy`. Runtime code must detect it with
+`class_exists(\Laravel\Sanctum\Sanctum::class)` and must not type-hint or extend
+Sanctum classes.
+
 Each dependency must support the same Laravel versions as the package
 (`^12.0 || ^13.0`, following the existing `composer.json` constraints).
 
@@ -1169,7 +1256,8 @@ src/
     MaxAttempts.php              # MaxAttempts::Unlimited enum case
     RateLimitContext.php
     RequestContext.php           # queue-safe request snapshot
-    RateLimitKey.php             # "ip" | "user" enum/helper
+    RateLimitKey.php             # "ip" | "user" | "sanctum" enum/helper
+    SanctumKey.php               # optional Sanctum token identity + fallbacks
     ThrottleValueGate.php        # built-in vs class/binding validation
     RouteOverrideMatcher.php     # route name / METHOD_uri / uri matching
     ThrottlerDefinition.php      # resolved effective limit entry
@@ -1185,6 +1273,7 @@ tests/
     ThrottledEventTest.php
     ConfigurationValidationTest.php
     MiddlewarePriorityTest.php
+    SanctumKeyTest.php
   Unit/
     RateLimitConfigurationTest.php
     ThrottleValueGateTest.php
@@ -1293,6 +1382,22 @@ Feature tests must cover at least:
     kernel is unavailable, using the fallback.
 69. Priority ordering does not make the middleware global: routes without the
     alias remain unthrottled.
+70. `key = sanctum` isolates two tokens belonging to the same user.
+71. `key = sanctum` shares a bucket for repeated requests using the same token.
+72. `key = sanctum` isolates tokens belonging to different users.
+73. `key = sanctum` uses the user identifier for Sanctum's `TransientToken`
+    (SPA cookie authentication).
+74. `key = sanctum` uses the user identifier when the authenticated user has no
+    `currentAccessToken()` API.
+75. `key = sanctum` falls back to the IP for guests.
+76. An application with the Sanctum availability check reporting absent boots
+    normally when no definition uses `key = sanctum`.
+77. Boot validation throws `InvalidArgumentException` when the availability
+    check reports Sanctum absent and a throttler or route override uses
+    `key = sanctum`.
+78. `laravel/sanctum` is absent from the package's Composer `require` section.
+79. A route declaring `route-throttler` before `auth:sanctum` still resolves the
+    Sanctum token identity.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -1305,8 +1410,9 @@ The package is complete when:
 - a Laravel application can throttle a route with
   `->middleware('route-throttler:registration')`;
 - the middleware is registered in Laravel's middleware priority list
-  immediately after `AuthenticatesRequests`, so `key = user` sees the
-  authenticated user even when a route lists the throttler before `auth`;
+  immediately after `AuthenticatesRequests`, so `key = user` and
+  `key = sanctum` see the authenticated request even when a route lists the
+  throttler before `auth`;
 - application-defined priority placement is preserved and registration is
   idempotent;
 - throttler names are required and resolved from the `throttlers` config;
@@ -1327,6 +1433,10 @@ The package is complete when:
   route URI;
 - IP and authenticated-user keys behave as specified, including the guest
   fallback;
+- `key = sanctum` isolates persisted Sanctum access tokens and falls back to
+  the authenticated user or the guest IP as specified;
+- `laravel/sanctum` is optional and is required only when a definition uses
+  `key = sanctum`; applications without it boot normally otherwise;
 - custom key, max-attempts, window, routes, and response classes are resolved
   from the container;
 - custom responses receive a populated `RateLimitContext` and can control the
