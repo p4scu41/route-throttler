@@ -22,6 +22,7 @@ The package exposes:
 - a `MaxAttempts::Unlimited` enum case for `max_attempts`;
 - a contract-based custom routes resolver and a contract-based custom response;
 - a `RequestThrottled` event dispatched whenever a request is rejected;
+- fail-fast configuration validation during application boot;
 - standard Laravel rate-limit behavior: `429 Too Many Attempts` responses and
   `X-RateLimit-*` / `Retry-After` headers.
 
@@ -43,6 +44,10 @@ application's configured cache store.
 - Allow applications to replace key, max-attempts, window, route-override, and
   response behavior with contract implementations.
 - Dispatch an event every time a request is rejected.
+- Validate the complete configuration during application boot, even when no
+  request reaches a throttled route.
+- Guarantee through Laravel's middleware priority list that authentication
+  middleware runs before the throttler.
 - Reuse Laravel's `RateLimiter` and exception/response conventions.
 - Keep the package small, predictable, and compatible with route/config caching.
 
@@ -85,6 +90,12 @@ Rules:
 
 A missing name, an unknown name, or extra parameters must fail loudly before the
 request reaches the application.
+
+The service provider also registers the middleware in Laravel's middleware
+priority list immediately after
+`Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`, so authenticated
+users are available to `key = user` even when a route lists the throttler before
+its `auth` middleware. Section 9.3 defines the ordering contract.
 
 ### 4.2 Named throttlers and per-route overrides
 
@@ -583,8 +594,9 @@ final class JsonRateLimitResponse implements RateLimitResponse
 
 Behavior:
 
-- The custom response class is resolved from the container when a request is
-  blocked.
+- The custom response class is resolved from the container to serve a blocked
+  request. Boot validation may also resolve a container binding to verify its
+  contract, but never calls `toResponse()`.
 - The returned response is passed through unchanged.
 - The package merges the standard rate-limit headers into the response only
   when the custom response did not already set them; custom values win.
@@ -660,7 +672,9 @@ Behavior:
   path.
 - It is not dispatched for allowed requests.
 - When multiple limit entries are exceeded, one event is dispatched with the
-  context of the first blocking entry in configuration order.
+  context of the blocking entry that will become available last (the entry
+  with the greatest `retryAfter`). Ties use the first entry in configuration
+  order.
 - The event is dispatched through Laravel's event dispatcher, so it works with
   `Event::fake()` and listener discovery.
 - Queued listeners may safely serialize the event.
@@ -712,9 +726,12 @@ If no authenticated user is available, the middleware falls back to
 avoids throwing a 500 error when the middleware is accidentally placed before
 authentication middleware.
 
-When using `key = user`, the `route-throttler` middleware should run **after**
-the application's `auth` middleware so that `$request->user()` is populated.
-If it runs first, every request is treated as a guest and throttled by IP.
+When using `key = user`, the middleware is registered after
+`Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` in Laravel's
+middleware priority list (section 9.3). Authentication therefore runs first even
+when a route lists `route-throttler` before `auth`, and `$request->user()` is
+populated. The IP fallback still applies to guests and to applications that
+override the default priority placement.
 
 ### 5.3 Custom key resolver
 
@@ -809,9 +826,11 @@ For each request passing through the middleware:
    before incrementing any counter.
 9. If any active limit is exceeded:
    - do **not** increment any counter;
-   - select the first blocking entry in configuration order;
-   - calculate `$retryAfter = max(1, $limiter->availableIn($key))`;
-   - build a `RateLimitContext` and a `RequestContext`;
+   - calculate `availableIn` for every exceeded entry;
+   - select the blocking entry with the greatest `availableIn` (the one that
+     becomes available last); ties use the first entry in configuration order;
+   - calculate `$retryAfter = max(1, $availableIn)` for the selected entry;
+   - build a `RateLimitContext` and a `RequestContext` for the selected entry;
    - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
    - return the configured `RateLimitResponse` when available, or throw
      `Illuminate\Http\Exceptions\ThrottleRequestsException`;
@@ -881,11 +900,18 @@ Retry-After: 42
 X-RateLimit-Reset: 1765552800
 ```
 
-- The header values come from the entry that blocked the request.
-- `Retry-After` is the whole number of seconds until the window resets, with a
+- The header values come from the blocking entry that will become available
+  last (the entry with the greatest `availableIn`). Ties use the first entry in
+  configuration order.
+- `Retry-After` is the whole number of seconds until that bucket resets, with a
   minimum of `1`.
-- `X-RateLimit-Reset` is the Unix timestamp at which the bucket becomes
+- `X-RateLimit-Reset` is the Unix timestamp at which that bucket becomes
   available again.
+
+When multiple limits are exceeded, `Retry-After` must reflect the longest
+remaining lockout across all exceeded entries. Using the first blocking entry
+could advertise a shorter delay, causing the client to retry while another
+bucket is still blocked and immediately receive another `429`.
 
 When a custom `RateLimitResponse` is configured, its response replaces the
 exception. The middleware merges the same standard headers into that response
@@ -930,13 +956,26 @@ For `routes`:
 - an array is a static route-key map;
 - any other value must resolve to a `RoutesResolver`.
 
-### 8.2 Configuration validation
+### 8.2 Boot-time configuration validation
 
-Configuration and classes are validated on first use by the middleware.
+The package validates the complete configuration during
+`RouteThrottlerServiceProvider::boot()`, before any request is dispatched.
 
-Invalid input includes:
+- Validation covers `defaults`, every named throttler, every base entry, and
+  every route override, including definitions that no current route references.
+- Invalid configuration throws `InvalidArgumentException` during boot, causing
+  the application to fail fast. This also makes `php artisan config:cache` fail
+  when the configuration is invalid.
+- Boot validation must not depend on the current request. It must not call
+  `resolve()` on a resolver or `toResponse()` on a response class.
+- Class-string values are contract-checked without invoking them. Container
+  binding keys are resolved at boot to verify the bound object implements the
+  required contract; the resolved object's request-time methods are not called.
+- Missing config values fall back to the package defaults (`ip`, `60`, `60`)
+  and the default exception response before validation.
 
-- a missing, unknown, or extra middleware parameter;
+Invalid configuration includes:
+
 - a throttler definition that is neither an entry nor a list of entries;
 - an unknown key inside `defaults`, a throttler entry, or an override entry;
 - `routes` in `defaults` or in a route override entry;
@@ -951,29 +990,31 @@ Invalid input includes:
 - a resolved object that does not implement the required contract.
 
 For invalid configuration or class contracts, throw `InvalidArgumentException`
-with a message naming the offending config path or throttler. For invalid values
-returned by a resolver at runtime, throw `UnexpectedValueException` naming the
-resolver.
+with a message naming the offending config path or throttler. Do not silently
+substitute defaults for invalid explicit values.
 
-Do not silently substitute defaults for invalid explicit values. Missing config
-values fall back to the package defaults (`ip`, `60`, `60`) and the default
-exception response.
+Response classes are contract-checked at boot but never invoked during boot.
+`toResponse()` is called only when a request is blocked. Boot validation may
+resolve a container binding to verify its contract; class-string response
+configs are checked without instantiation.
 
-Custom response classes are instantiated only when a request is blocked. An
-invalid `response` class therefore fails on the first blocked request rather
-than on every request.
+### 8.3 Request-time validation
 
-### 8.3 Resolver result validation
+The following checks happen while handling a request:
 
-- `KeyResolver::resolve()` must return a non-empty string.
-- `MaxAttemptsResolver::resolve()` must return an integer `>= 1` or
-  `MaxAttempts::Unlimited`.
-- `WindowSecondsResolver::resolve()` must return an integer `>= 1`.
-- `RoutesResolver::resolve()` must return a list of override arrays. An empty
-  list means no override applies.
+- the throttler name must be present and defined;
+- extra middleware parameters are rejected;
+- route overrides and custom `RoutesResolver` results are matched and merged;
+- resolver return values are validated:
+  - `KeyResolver::resolve()` must return a non-empty string;
+  - `MaxAttemptsResolver::resolve()` must return an integer `>= 1` or
+    `MaxAttempts::Unlimited`;
+  - `WindowSecondsResolver::resolve()` must return an integer `>= 1`;
+  - `RoutesResolver::resolve()` must return a list of override arrays; an empty
+    list means no override applies.
 
-Native return types enforce scalar result types. Empty or out-of-range values
-throw `UnexpectedValueException`.
+Invalid resolver results throw `UnexpectedValueException` naming the resolver.
+Native return types enforce scalar result types.
 
 ## 9. Laravel integration
 
@@ -982,13 +1023,21 @@ throw `UnexpectedValueException`.
 `RouteThrottlerServiceProvider` must:
 
 - merge `config/route-throttler.php` under `route-throttler`;
+- validate the complete package configuration during `boot()` for every
+  environment, including console commands;
 - publish the config under the existing `route-throttler` and
   `route-throttler-config` tags;
 - register the `route-throttler` middleware alias through the router;
+- register the middleware in Laravel's middleware priority list immediately
+  after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`, as
+  described in section 9.3;
 - resolve `Illuminate\Cache\RateLimiter` from the container when handling
   requests;
 - dispatch `RequestThrottled` through Laravel's event dispatcher when a request
   is rejected.
+
+Boot validation must run before any console-only publishing guard so it
+executes in both web and console contexts.
 
 Custom resolver and response classes are resolved through the application
 container by the middleware. The package does not need to bind the contracts
@@ -1005,12 +1054,76 @@ standard check-then-hit sequence; cache increments are atomic, but a small
 race between concurrent requests may allow slight overshoot. This matches
 Laravel's built-in throttle behavior and is acceptable for the initial version.
 
-### 9.3 Middleware ordering
+### 9.3 Middleware ordering and priority
 
+Laravel resolves middleware order from the route's middleware list unless the
+middleware appears in the application's priority list. Registering only the
+middleware alias is therefore not enough to guarantee that `auth` runs before
+the throttler when a route declares them in the opposite order. The service
+provider must also register the middleware in Laravel's middleware priority
+list.
+
+Registration rules:
+
+- During `boot()`, insert `ThrottleRouteRequests` immediately after
+  `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`.
+- Prefer
+  `Illuminate\Foundation\Http\Kernel::addToMiddlewarePriorityAfter()`, which
+  keeps the kernel and router priority lists synchronized.
+- If the Foundation HTTP kernel or that method is unavailable, fall back to
+  inserting into the router's public `$middlewarePriority` array using the same
+  anchor.
+- Registration is idempotent. If the middleware is already present in the
+  priority list, the provider must not move or duplicate it.
+- If the anchor is absent from a custom application priority list, append the
+  middleware to the end of the list so the resulting order is deterministic.
+- Application-defined placement wins. If the application places the middleware
+  in `bootstrap/app.php` with `appendToPriorityList()` or
+  `prependToPriorityList()`, the provider must leave that placement unchanged.
+
+The default priority order becomes:
+
+```text
+Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests
+P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests
+Illuminate\Routing\Middleware\ThrottleRequests
+Illuminate\Routing\Middleware\ThrottleRequestsWithRedis
+Illuminate\Contracts\Session\Middleware\AuthenticatesSessions
+Illuminate\Routing\Middleware\SubstituteBindings
+Illuminate\Auth\Middleware\Authorize
+```
+
+Consequences:
+
+- For `key = user`, the authenticated user is available even when the route
+  lists `route-throttler` before `auth`.
+- Blocked requests are rejected before model binding and authorization, so a
+  throttled request does not perform binding or policy work.
+- Route identity and static route overrides require only the resolved route,
+  which is available to every route middleware. Custom resolvers configured
+  with the default priority must not depend on `SubstituteBindings` or
+  `Authorize` having run.
+- A custom resolver that needs bound route models or authorization state can
+  opt out of the default position by placing the middleware after
+  `SubstituteBindings` in `bootstrap/app.php`:
+
+```php
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
+
+// bootstrap/app.php
+->withMiddleware(function (Middleware $middleware): void {
+    $middleware->appendToPriorityList(
+        SubstituteBindings::class,
+        ThrottleRouteRequests::class,
+    );
+})
+```
+
+- Priority ordering applies only to non-global middleware. The middleware is
+  still opt-in and must be attached to a route or route group.
 - The middleware may be applied to individual routes or route groups.
-- For `key = user`, ensure authentication middleware runs first. The same
-  applies to custom resolvers that read `$request->user()` or other
-  authentication state.
 - Route override matching relies on the route being resolved, so the middleware
   must run after route resolution (normal Laravel route middleware behavior).
 - The middleware has no effect on console commands or queued jobs.
@@ -1020,13 +1133,20 @@ Laravel's built-in throttle behavior and is acceptable for the initial version.
 The implementation uses classes from:
 
 - `illuminate/cache` — `RateLimiter`;
+- `illuminate/contracts` — `AuthenticatesRequests` priority anchor;
 - `illuminate/http` — `Request` and `ThrottleRequestsException`;
-- `illuminate/routing` — middleware alias registration;
+- `illuminate/routing` — middleware alias registration, router priority list,
+  and the priority-list fallback;
 - `illuminate/support` — service provider integration;
 - `symfony/http-foundation` — `Response` return type for custom responses.
 
-Each must support the same Laravel versions as the package (`^12.0 || ^13.0`,
-following the existing `composer.json` constraints).
+The Foundation HTTP kernel is used for priority registration when it is
+available, as it is in every Laravel application. It must not become a hard
+package dependency: the router fallback in section 9.3 keeps the package
+functional when the concrete kernel class is absent.
+
+Each dependency must support the same Laravel versions as the package
+(`^12.0 || ^13.0`, following the existing `composer.json` constraints).
 
 ## 10. Proposed file layout
 
@@ -1053,6 +1173,7 @@ src/
     ThrottleValueGate.php        # built-in vs class/binding validation
     RouteOverrideMatcher.php     # route name / METHOD_uri / uri matching
     ThrottlerDefinition.php      # resolved effective limit entry
+    MiddlewarePriority.php       # after-auth kernel/router priority registration
   RouteThrottlerServiceProvider.php
 tests/
   Feature/
@@ -1062,6 +1183,8 @@ tests/
     CustomResolversTest.php
     CustomResponseTest.php
     ThrottledEventTest.php
+    ConfigurationValidationTest.php
+    MiddlewarePriorityTest.php
   Unit/
     RateLimitConfigurationTest.php
     ThrottleValueGateTest.php
@@ -1134,8 +1257,8 @@ Feature tests must cover at least:
     `RateLimitContext`.
 48. The event is dispatched when a custom `RateLimitResponse` handles the
     rejection.
-49. Multiple exceeded limit entries dispatch one event with the first blocking
-    entry's context.
+49. Multiple exceeded limit entries dispatch one event with the context of the
+    blocking entry that becomes available last.
 50. `RequestThrottled` can be serialized and unserialized without containing the
     live HTTP request object.
 51. `max_attempts = MaxAttempts::Unlimited` never rejects, adds no rate-limit
@@ -1147,6 +1270,29 @@ Feature tests must cover at least:
     finite entries.
 55. The exact string `unlimited` is normalized to `MaxAttempts::Unlimited` for
     environment-variable config.
+56. When multiple limits are exceeded, `Retry-After` is the greatest remaining
+    lockout across all exceeded entries.
+57. Equal remaining lockouts use the first entry in configuration order.
+58. Invalid configuration throws during application boot without any request
+    being made.
+59. An invalid unused throttler or route override also fails boot validation.
+60. Invalid resolver, routes resolver, or response class contracts fail boot
+    validation.
+61. Container-bound resolver classes are contract-checked during boot.
+62. Boot validation does not call resolver `resolve()` or response
+    `toResponse()` methods.
+63. A valid configuration boots normally, including under `config:cache`.
+64. The service provider inserts `ThrottleRouteRequests` immediately after
+    `AuthenticatesRequests` in the HTTP kernel priority list.
+65. A route declaring `route-throttler` before `auth` still uses the
+    authenticated user for `key = user`.
+66. Priority registration does not duplicate or move a middleware entry that
+    the application already placed.
+67. An application-defined placement after `SubstituteBindings` is preserved.
+68. The router priority list contains the middleware when the Foundation HTTP
+    kernel is unavailable, using the fallback.
+69. Priority ordering does not make the middleware global: routes without the
+    alias remain unthrottled.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -1158,6 +1304,11 @@ The package is complete when:
 
 - a Laravel application can throttle a route with
   `->middleware('route-throttler:registration')`;
+- the middleware is registered in Laravel's middleware priority list
+  immediately after `AuthenticatesRequests`, so `key = user` sees the
+  authenticated user even when a route lists the throttler before `auth`;
+- application-defined priority placement is preserved and registration is
+  idempotent;
 - throttler names are required and resolved from the `throttlers` config;
 - each named throttler can be one entry or a list of entries that must all pass;
 - `defaults` are inherited by throttler entries and route overrides;
@@ -1181,10 +1332,15 @@ The package is complete when:
 - custom responses receive a populated `RateLimitContext` and can control the
   final response body, status, and headers;
 - allowed and blocked responses contain the expected headers and status;
+- when multiple limits are exceeded, `Retry-After` reflects the longest
+  remaining lockout across all exceeded entries;
 - every rejected request dispatches `RequestThrottled` exactly once, regardless
   of whether the default exception or a custom response handles it;
 - the event payload is an independent, serializable snapshot and never retains
   the live HTTP request, making it safe for queued listeners;
+- the full package configuration is validated during application boot,
+  including unused throttlers and route overrides, before any request is
+  dispatched;
 - invalid configuration and invalid resolver results fail loudly with the
   specified exceptions;
 - the full test suite, static analysis, type coverage, and lint checks pass;
