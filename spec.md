@@ -19,6 +19,7 @@ The package exposes:
 - optional per-route overrides configured under each throttler's `routes` key;
 - built-in key strategies plus contract-based custom resolvers for key,
   maximum attempts, and window duration;
+- a `MaxAttempts::Unlimited` enum case for `max_attempts`;
 - a contract-based custom routes resolver and a contract-based custom response;
 - a `RequestThrottled` event dispatched whenever a request is rejected;
 - standard Laravel rate-limit behavior: `429 Too Many Attempts` responses and
@@ -37,6 +38,8 @@ application's configured cache store.
 - Support two built-in identity strategies: client IP and authenticated user.
 - Define named throttler profiles and route-specific overrides in configuration.
 - Allow a throttler to contain multiple limits that a request must all pass.
+- Allow `max_attempts` to be set to `MaxAttempts::Unlimited` to disable that
+  limit entry.
 - Allow applications to replace key, max-attempts, window, route-override, and
   response behavior with contract implementations.
 - Dispatch an event every time a request is rejected.
@@ -177,6 +180,8 @@ The package ships `config/route-throttler.php` and merges it under the
 
 declare(strict_types=1);
 
+use P4scu41\RouteThrottler\Support\MaxAttempts;
+
 return [
     /*
      * The values that every throttler entry inherits.
@@ -189,8 +194,10 @@ return [
         'key' => env('ROUTE_THROTTLER_KEY', 'ip'),
 
         /*
-         * Integer >= 1, integer-valued numeric string, or a class-string/container
-         * binding implementing MaxAttemptsResolver.
+         * Integer >= 1, MaxAttempts::Unlimited, an integer-valued numeric
+         * string, or a class-string/container binding implementing
+         * MaxAttemptsResolver. The string "unlimited" (for example from an
+         * environment variable) is normalized to MaxAttempts::Unlimited.
          */
         'max_attempts' => env('ROUTE_THROTTLER_MAX_ATTEMPTS', 60),
 
@@ -219,6 +226,9 @@ return [
             'max_attempts' => 5,
             'window_seconds' => 120,
         ],
+        'health' => [
+            'max_attempts' => MaxAttempts::Unlimited,
+        ],
         'api' => [
             // Multiple entries: a request must pass all of them.
             [
@@ -241,6 +251,11 @@ return [
                         'max_attempts' => 120,
                     ],
                 ],
+                'admin.users.show' => [
+                    [
+                        'max_attempts' => MaxAttempts::Unlimited,
+                    ],
+                ],
                 'POST_users' => [
                     [
                         'max_attempts' => 3,
@@ -258,7 +273,7 @@ A definition entry accepts:
 | Key              | Accepted forms                                                       | Default |
 |------------------|----------------------------------------------------------------------|---------|
 | `key`            | `ip`, `user`, or class/binding implementing `KeyResolver`            | `ip`    |
-| `max_attempts`   | integer `>= 1`, integer-valued numeric string, or class/binding implementing `MaxAttemptsResolver` | `60` |
+| `max_attempts`   | integer `>= 1`, `MaxAttempts::Unlimited`, integer-valued numeric string, or class/binding implementing `MaxAttemptsResolver` | `60` |
 | `window_seconds` | integer `>= 1`, integer-valued numeric string, or class/binding implementing `WindowSecondsResolver` | `60` |
 | `response`       | `null` or class/binding implementing `RateLimitResponse`             | `null`  |
 | `routes`         | array map or class/binding implementing `RoutesResolver`             | absent  |
@@ -270,6 +285,14 @@ A definition entry accepts:
 - Route override entries do not accept their own `routes` key.
 - An empty array for a named throttler is a single entry that inherits
   `defaults`.
+- `MaxAttempts::Unlimited` is the canonical unlimited value for `max_attempts`.
+  The exact string `unlimited` is also accepted and normalized to the enum case
+  for environment-variable support. The value is not valid for any other option.
+
+An entry with `max_attempts = MaxAttempts::Unlimited` is skipped entirely: it
+creates no bucket, consumes no counter, contributes no rate-limit headers, and
+can never cause a `RequestThrottled` event. Other entries in the same throttler
+continue to apply normally.
 
 Custom classes are resolved through Laravel's service container, so constructor
 dependency injection and interface bindings are supported. The configured value
@@ -340,11 +363,30 @@ Contract: `P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver`
 namespace P4scu41\RouteThrottler\Contracts;
 
 use Illuminate\Http\Request;
+use P4scu41\RouteThrottler\Support\MaxAttempts;
 
 interface MaxAttemptsResolver
 {
-    public function resolve(Request $request): int;
+    public function resolve(Request $request): int|MaxAttempts;
 }
+```
+
+`MaxAttempts` is a backed enum with an `Unlimited` case:
+
+```php
+namespace P4scu41\RouteThrottler\Support;
+
+enum MaxAttempts: string
+{
+    case Unlimited = 'unlimited';
+}
+```
+
+The enum case is the canonical unlimited value and is valid directly in
+configuration:
+
+```php
+'max_attempts' => MaxAttempts::Unlimited,
 ```
 
 Example:
@@ -354,11 +396,16 @@ namespace App\RouteThrottling;
 
 use Illuminate\Http\Request;
 use P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver;
+use P4scu41\RouteThrottler\Support\MaxAttempts;
 
 final class PlanMaxAttemptsResolver implements MaxAttemptsResolver
 {
-    public function resolve(Request $request): int
+    public function resolve(Request $request): int|MaxAttempts
     {
+        if ($request->user()?->isInternal()) {
+            return MaxAttempts::Unlimited;
+        }
+
         return $request->user()?->isPro() ? 600 : 60;
     }
 }
@@ -368,8 +415,9 @@ final class PlanMaxAttemptsResolver implements MaxAttemptsResolver
 'max_attempts' => \App\RouteThrottling\PlanMaxAttemptsResolver::class,
 ```
 
-The returned value must be greater than or equal to `1`. There is no sentinel
-for unlimited requests in v1.
+The returned value must be an integer greater than or equal to `1`, or
+`MaxAttempts::Unlimited`. Returning the enum case has the same effect as using
+it directly in the configuration.
 
 #### Window-seconds resolver
 
@@ -749,14 +797,17 @@ For each request passing through the middleware:
 4. Merge each override entry with its parent base entry, excluding `routes`.
 5. Pass every effective `key`, `max_attempts`, `window_seconds`, and `response`
    value through the validation gate described in section 8.
-6. Build one bucket per effective limit entry:
+6. Remove entries whose effective `max_attempts` is unlimited from the active
+   limit set. If no active entries remain, pass the request downstream without
+   rate-limit processing or headers.
+7. Build one bucket per active limit entry:
    - include the throttler name;
    - include the effective limit index;
    - include the route identity;
    - include the key strategy and resolved identifier.
-7. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)` for every entry
+8. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)` for every active entry
    before incrementing any counter.
-8. If any limit is exceeded:
+9. If any active limit is exceeded:
    - do **not** increment any counter;
    - select the first blocking entry in configuration order;
    - calculate `$retryAfter = max(1, $limiter->availableIn($key))`;
@@ -765,9 +816,10 @@ For each request passing through the middleware:
    - return the configured `RateLimitResponse` when available, or throw
      `Illuminate\Http\Exceptions\ThrottleRequestsException`;
    - merge rate-limit headers as described in section 7.
-9. Otherwise call `RateLimiter::hit($key, $windowSeconds)` for every entry.
-10. Pass the request to the next middleware/controller.
-11. Add success rate-limit headers to the response.
+10. Otherwise call `RateLimiter::hit($key, $windowSeconds)` for every active
+    entry.
+11. Pass the request to the next middleware/controller.
+12. Add success rate-limit headers for the active entries to the response.
 
 Resolvers are resolved from the container once per request and receive the
 current request. A resolver must be deterministic for the duration of that
@@ -778,9 +830,14 @@ Laravel's throttle middleware semantics. A failed downstream request still
 consumes an attempt from every entry. Requests rejected with `429` do not
 consume an attempt and therefore do not extend the lockout window.
 
-Exactly `max_attempts` requests are allowed per window for each effective limit
+Exactly `max_attempts` requests are allowed per window for each active limit
 entry. For example, with `max_attempts = 5`, requests 1–5 pass and request 6 is
 rejected until the window expires.
+
+An unlimited entry is not an "active" entry: it creates no bucket, consumes no
+counter, adds no headers, and can never dispatch a rejection event. If a
+throttler contains both finite and unlimited entries, only the finite entries
+are enforced.
 
 The `RequestThrottled` event is dispatched for both response strategies and is
 never dispatched for allowed requests. It is also not dispatched when the
@@ -804,9 +861,11 @@ X-RateLimit-Remaining: 4
 `X-RateLimit-Remaining` is calculated after the current request has consumed
 an attempt and must never be negative.
 
-When a throttler has multiple effective limit entries, the headers represent
-the most restrictive entry, i.e. the entry with the lowest remaining value.
-Ties use the first entry in configuration order.
+When a throttler has multiple active limit entries, the headers represent the
+most restrictive entry, i.e. the entry with the lowest remaining value. Ties
+use the first entry in configuration order. Unlimited entries never contribute
+rate-limit headers. If every entry is unlimited, no rate-limit headers are
+added.
 
 ### 7.2 Blocked requests
 
@@ -847,15 +906,18 @@ entry, or a route override entry.
 
 ### 8.1 Accepted values
 
-| Option           | Built-in form                                  | Custom form                                      |
-|------------------|------------------------------------------------|--------------------------------------------------|
-| `key`            | `ip`, `user`                                   | class/binding implementing `KeyResolver`         |
-| `max_attempts`   | integer `>= 1` or integer-valued numeric string | class/binding implementing `MaxAttemptsResolver` |
-| `window_seconds` | integer `>= 1` or integer-valued numeric string | class/binding implementing `WindowSecondsResolver` |
+| Option           | Built-in form                                                                 | Custom form                                      |
+|------------------|-------------------------------------------------------------------------------|--------------------------------------------------|
+| `key`            | `ip`, `user`                                                                  | class/binding implementing `KeyResolver`         |
+| `max_attempts`   | integer `>= 1`, integer-valued numeric string, `MaxAttempts::Unlimited`, or the string `unlimited` | class/binding implementing `MaxAttemptsResolver` |
+| `window_seconds` | integer `>= 1` or integer-valued numeric string                               | class/binding implementing `WindowSecondsResolver` |
 
 A string is treated as a custom class/binding only when it is not one of the
-built-in forms for that option. Resolution failures, missing classes, and
-objects that do not implement the required contract are invalid.
+built-in forms for that option. `MaxAttempts::Unlimited` is recognized directly.
+The exact string `unlimited` is normalized to the enum case for environment
+variable support. Unlimited is valid only for `max_attempts`. Resolution
+failures, missing classes, and objects that do not implement the required
+contract are invalid.
 
 For `response`:
 
@@ -883,6 +945,8 @@ Invalid input includes:
 - an unknown built-in `key` value that cannot be resolved as a `KeyResolver`;
 - non-numeric, non-class values for `max_attempts` or `window_seconds`;
 - numeric values below `1`;
+- `MaxAttempts::Unlimited` or the string `unlimited` on any option other than
+  `max_attempts`;
 - a class/binding that cannot be resolved;
 - a resolved object that does not implement the required contract.
 
@@ -902,7 +966,8 @@ than on every request.
 ### 8.3 Resolver result validation
 
 - `KeyResolver::resolve()` must return a non-empty string.
-- `MaxAttemptsResolver::resolve()` must return an integer `>= 1`.
+- `MaxAttemptsResolver::resolve()` must return an integer `>= 1` or
+  `MaxAttempts::Unlimited`.
 - `WindowSecondsResolver::resolve()` must return an integer `>= 1`.
 - `RoutesResolver::resolve()` must return a list of override arrays. An empty
   list means no override applies.
@@ -981,6 +1046,7 @@ src/
     Middleware/
       ThrottleRouteRequests.php
   Support/
+    MaxAttempts.php              # MaxAttempts::Unlimited enum case
     RateLimitContext.php
     RequestContext.php           # queue-safe request snapshot
     RateLimitKey.php             # "ip" | "user" enum/helper
@@ -1072,6 +1138,15 @@ Feature tests must cover at least:
     entry's context.
 50. `RequestThrottled` can be serialized and unserialized without containing the
     live HTTP request object.
+51. `max_attempts = MaxAttempts::Unlimited` never rejects, adds no rate-limit
+    headers, and dispatches no event.
+52. A route override can set `max_attempts = MaxAttempts::Unlimited`.
+53. A `MaxAttemptsResolver` returning `MaxAttempts::Unlimited` behaves like the
+    enum in configuration.
+54. A throttler containing both finite and unlimited entries still enforces the
+    finite entries.
+55. The exact string `unlimited` is normalized to `MaxAttempts::Unlimited` for
+    environment-variable config.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -1091,6 +1166,10 @@ The package is complete when:
 - `routes` supports both a static map and a `RoutesResolver` implementation;
 - `key`, `max_attempts`, and `window_seconds` accept either their built-in form
   or a contract implementation, with no separate resolver config keys;
+- `max_attempts` accepts `MaxAttempts::Unlimited` (or the normalized
+  `unlimited` environment string) or a `MaxAttempts::Unlimited` result from a
+  custom resolver, and unlimited entries are excluded from all rate-limit
+  processing;
 - the named throttler, effective limit index, and route domain are part of the
   cache key;
 - route identity uses the route name when available, otherwise HTTP method and
@@ -1118,5 +1197,4 @@ Potential follow-up features that must not change the v1 behavior:
 - wildcard or pattern-based route override keys;
 - closure-based resolver configuration;
 - multiple named throttlers passed in one middleware invocation;
-- an explicit unlimited sentinel for max attempts;
 - weighted limits.
