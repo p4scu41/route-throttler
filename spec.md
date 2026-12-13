@@ -20,6 +20,7 @@ The package exposes:
 - built-in key strategies plus contract-based custom resolvers for key,
   maximum attempts, and window duration;
 - a contract-based custom routes resolver and a contract-based custom response;
+- a `RequestThrottled` event dispatched whenever a request is rejected;
 - standard Laravel rate-limit behavior: `429 Too Many Attempts` responses and
   `X-RateLimit-*` / `Retry-After` headers.
 
@@ -38,6 +39,7 @@ application's configured cache store.
 - Allow a throttler to contain multiple limits that a request must all pass.
 - Allow applications to replace key, max-attempts, window, route-override, and
   response behavior with contract implementations.
+- Dispatch an event every time a request is rejected.
 - Reuse Laravel's `RateLimiter` and exception/response conventions.
 - Keep the package small, predictable, and compatible with route/config caching.
 
@@ -548,6 +550,94 @@ Behavior:
 The effective response class can come from `defaults`, a throttler entry, or a
 route override entry. The most specific definition wins.
 
+### 4.6 Rejected request event
+
+Every rejected request dispatches a Laravel event:
+
+`P4scu41\RouteThrottler\Events\RequestThrottled`
+
+```php
+namespace P4scu41\RouteThrottler\Events;
+
+use P4scu41\RouteThrottler\Support\RateLimitContext;
+use P4scu41\RouteThrottler\Support\RequestContext;
+
+final readonly class RequestThrottled
+{
+    public function __construct(
+        public RequestContext $requestContext,
+        public RateLimitContext $context,
+    ) {}
+}
+```
+
+`RequestContext` is a queue-safe snapshot of the request:
+
+```php
+namespace P4scu41\RouteThrottler\Support;
+
+final readonly class RequestContext
+{
+    public function __construct(
+        public string $method,
+        public string $path,
+        public ?string $routeName,
+        public ?string $routeUri,
+        public ?string $domain,
+        public ?string $ip,
+    ) {}
+}
+```
+
+- `method` is the HTTP method.
+- `path` is the request path.
+- `routeName` is the matched route name, if any.
+- `routeUri` is the matched route URI, if any.
+- `domain` is the matched route domain, if any.
+- `ip` is the client IP.
+
+The event intentionally does **not** contain the live
+`Illuminate\Http\Request`, the route object, uploaded files, session data,
+models, closures, or the response. All event payload fields are scalar values in
+readonly objects, so the event can be serialized safely by queued listeners.
+
+Behavior:
+
+- The event is dispatched exactly once for every request that is rejected by
+  a rate limit.
+- It is dispatched after the `RateLimitContext` and `RequestContext` are built
+  and before the custom response is rendered or the default
+  `ThrottleRequestsException` is thrown.
+- It is dispatched for both the custom response path and the default exception
+  path.
+- It is not dispatched for allowed requests.
+- When multiple limit entries are exceeded, one event is dispatched with the
+  context of the first blocking entry in configuration order.
+- The event is dispatched through Laravel's event dispatcher, so it works with
+  `Event::fake()` and listener discovery.
+- Queued listeners may safely serialize the event.
+
+Example listener:
+
+```php
+namespace App\Listeners;
+
+use P4scu41\RouteThrottler\Events\RequestThrottled;
+
+final class RecordThrottledRequest
+{
+    public function handle(RequestThrottled $event): void
+    {
+        logger()->warning('Request throttled', [
+            'throttler' => $event->context->throttler,
+            'retry_after' => $event->context->retryAfter,
+            'route' => $event->requestContext->routeName,
+            'path' => $event->requestContext->path,
+        ]);
+    }
+}
+```
+
 ## 5. Key resolution
 
 The middleware resolves a bucket identity from the request.
@@ -670,7 +760,8 @@ For each request passing through the middleware:
    - do **not** increment any counter;
    - select the first blocking entry in configuration order;
    - calculate `$retryAfter = max(1, $limiter->availableIn($key))`;
-   - build a `RateLimitContext`;
+   - build a `RateLimitContext` and a `RequestContext`;
+   - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
    - return the configured `RateLimitResponse` when available, or throw
      `Illuminate\Http\Exceptions\ThrottleRequestsException`;
    - merge rate-limit headers as described in section 7.
@@ -690,6 +781,13 @@ consume an attempt and therefore do not extend the lockout window.
 Exactly `max_attempts` requests are allowed per window for each effective limit
 entry. For example, with `max_attempts = 5`, requests 1–5 pass and request 6 is
 rejected until the window expires.
+
+The `RequestThrottled` event is dispatched for both response strategies and is
+never dispatched for allowed requests. It is also not dispatched when the
+throttler configuration itself is invalid, because no request is rejected by a
+rate limit in that case. The event holds only the serializable
+`RequestContext` and `RateLimitContext`; it never holds the live HTTP request
+object.
 
 ## 7. HTTP contract
 
@@ -734,6 +832,9 @@ When a custom `RateLimitResponse` is configured, its response replaces the
 exception. The middleware merges the same standard headers into that response
 when they are not already present. Header values explicitly set by the custom
 response take precedence.
+
+In both cases, the middleware dispatches `RequestThrottled` before returning
+the response or throwing the exception.
 
 The default package behavior must not introduce a custom error envelope for
 `429` responses.
@@ -820,7 +921,9 @@ throw `UnexpectedValueException`.
   `route-throttler-config` tags;
 - register the `route-throttler` middleware alias through the router;
 - resolve `Illuminate\Cache\RateLimiter` from the container when handling
-  requests.
+  requests;
+- dispatch `RequestThrottled` through Laravel's event dispatcher when a request
+  is rejected.
 
 Custom resolver and response classes are resolved through the application
 container by the middleware. The package does not need to bind the contracts
@@ -872,11 +975,14 @@ src/
     WindowSecondsResolver.php
     RoutesResolver.php
     RateLimitResponse.php
+  Events/
+    RequestThrottled.php
   Http/
     Middleware/
       ThrottleRouteRequests.php
   Support/
     RateLimitContext.php
+    RequestContext.php           # queue-safe request snapshot
     RateLimitKey.php             # "ip" | "user" enum/helper
     ThrottleValueGate.php        # built-in vs class/binding validation
     RouteOverrideMatcher.php     # route name / METHOD_uri / uri matching
@@ -889,6 +995,7 @@ tests/
     RouteOverridesTest.php
     CustomResolversTest.php
     CustomResponseTest.php
+    ThrottledEventTest.php
   Unit/
     RateLimitConfigurationTest.php
     ThrottleValueGateTest.php
@@ -896,8 +1003,8 @@ tests/
 ```
 
 The existing `RouteThrottler` class and facade may remain, but they are not part
-of the v1 public API. The middleware, configuration file, and contracts are the
-supported surface.
+of the v1 public API. The middleware, configuration file, contracts, and
+`RequestThrottled` event are the supported surface.
 
 ## 11. Testing requirements
 
@@ -955,6 +1062,16 @@ Feature tests must cover at least:
 42. An unnamed route uses method and route URI as its route identity.
 43. A named route uses its route name as its route identity.
 44. The same route URI on different domains uses independent buckets.
+45. `RequestThrottled` is dispatched exactly once when a request is rejected.
+46. `RequestThrottled` is not dispatched for allowed requests.
+47. The event exposes a populated `RequestContext` and the blocking
+    `RateLimitContext`.
+48. The event is dispatched when a custom `RateLimitResponse` handles the
+    rejection.
+49. Multiple exceeded limit entries dispatch one event with the first blocking
+    entry's context.
+50. `RequestThrottled` can be serialized and unserialized without containing the
+    live HTTP request object.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -985,6 +1102,10 @@ The package is complete when:
 - custom responses receive a populated `RateLimitContext` and can control the
   final response body, status, and headers;
 - allowed and blocked responses contain the expected headers and status;
+- every rejected request dispatches `RequestThrottled` exactly once, regardless
+  of whether the default exception or a custom response handles it;
+- the event payload is an independent, serializable snapshot and never retains
+  the live HTTP request, making it safe for queued listeners;
 - invalid configuration and invalid resolver results fail loudly with the
   specified exceptions;
 - the full test suite, static analysis, type coverage, and lint checks pass;
