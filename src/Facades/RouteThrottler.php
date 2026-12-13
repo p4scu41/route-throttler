@@ -2,17 +2,17 @@
 
 declare(strict_types=1);
 
-namespace RouteThrottler\RouteThrottler\Facades;
+namespace P4scu41\RouteThrottler\Facades;
 
 use Illuminate\Support\Facades\Facade;
 
 /**
- * @see \RouteThrottler\RouteThrottler\RouteThrottler
+ * @see \P4scu41\RouteThrottler\RouteThrottler
  */
 class RouteThrottler extends Facade
 {
     protected static function getFacadeAccessor(): string
     {
-        return \RouteThrottler\RouteThrottler\RouteThrottler::class;
+        return \P4scu41\RouteThrottler\RouteThrottler::class;
     }
 }

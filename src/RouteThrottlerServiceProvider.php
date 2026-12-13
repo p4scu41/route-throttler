@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace RouteThrottler\RouteThrottler;
+namespace P4scu41\RouteThrottler;
 
 use Illuminate\Support\ServiceProvider;
 

@@ -32,12 +32,12 @@
     },
     "autoload": {
         "psr-4": {
-            "RouteThrottler\\RouteThrottler\\": "src/"
+            "P4scu41\\RouteThrottler\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "RouteThrottler\\RouteThrottler\\Tests\\": "tests/",
+            "P4scu41\\RouteThrottler\\Tests\\": "tests/",
             "Workbench\\App\\": "workbench/app/",
             "Workbench\\Database\\Factories\\": "workbench/database/factories/",
             "Workbench\\Database\\Seeders\\": "workbench/database/seeders/"
@@ -87,10 +87,10 @@
     "extra": {
         "laravel": {
             "providers": [
-                "RouteThrottler\\RouteThrottler\\RouteThrottlerServiceProvider"
+                "P4scu41\\RouteThrottler\\RouteThrottlerServiceProvider"
             ],
             "aliases": {
-                "RouteThrottler": "RouteThrottler\\RouteThrottler\\Facades\\RouteThrottler"
+                "RouteThrottler": "P4scu41\\RouteThrottler\\Facades\\RouteThrottler"
             }
         }
     },

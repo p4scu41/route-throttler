@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace RouteThrottler\RouteThrottler\Tests;
+namespace P4scu41\RouteThrottler\Tests;
 
 use Orchestra\Testbench\TestCase as Orchestra;
-use RouteThrottler\RouteThrottler\RouteThrottlerServiceProvider;
+use P4scu41\RouteThrottler\RouteThrottlerServiceProvider;
 
 abstract class TestCase extends Orchestra
 {

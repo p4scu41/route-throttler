@@ -2,6 +2,6 @@
 
 declare(strict_types=1);
 
-use RouteThrottler\RouteThrottler\Tests\TestCase;
+use P4scu41\RouteThrottler\Tests\TestCase;
 
 uses(TestCase::class)->in(__DIR__);

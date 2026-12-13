@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-use RouteThrottler\RouteThrottler\RouteThrottler;
+use P4scu41\RouteThrottler\RouteThrottler;
 
 it('resolves the singleton', function () {
     expect(app(RouteThrottler::class))->toBeInstanceOf(RouteThrottler::class);
