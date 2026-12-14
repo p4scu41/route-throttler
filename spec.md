@@ -8,8 +8,9 @@
 
 ## 1. Summary
 
-Route Throttler is a small Laravel package that provides named, route-level
-request throttling on top of Laravel's built-in `Illuminate\Cache\RateLimiter`.
+Route Throttler is a small Laravel package that provides named request
+throttling applied at the route level on top of Laravel's built-in
+`Illuminate\Cache\RateLimiter`.
 
 The package exposes:
 
@@ -44,6 +45,9 @@ application's configured cache store.
 - Treat Sanctum as an optional integration: its classes are referenced only
   when a throttler uses `key = sanctum`, and the package never requires it.
 - Define named throttler profiles and route-specific overrides in configuration.
+- Match Laravel's named rate limiter behavior within a route domain: one named
+  throttler shares its base budget across every route that applies it on that
+  domain, including routes in a route group.
 - Allow a throttler to contain multiple limits that a request must all pass.
 - Allow `max_attempts` to be set to `MaxAttempts::Unlimited` to disable that
   limit entry.
@@ -79,7 +83,7 @@ These can be added later without breaking the public API described here.
 - **Route override**: a list of limit entries that replaces a base entry for a matching route.
 - **Effective entry**: a base or override entry after inheritance, validation, and unlimited filtering, ready to create a bucket.
 - **Key strategy**: the mechanism that derives the rate-limit identity from the request (`ip`, `user`, `sanctum`, or a custom resolver).
-- **Bucket**: one cache counter for a throttler, effective entry, route, and identity.
+- **Bucket**: one cache counter for a named throttler, effective entry, route domain, and resolved identity. Base buckets are shared across routes in the same domain; route-override buckets add the matched route's identity.
 - **Rejection**: the state where at least one active entry has no attempts remaining.
 
 ## 5. Middleware usage
@@ -111,6 +115,8 @@ Rules:
 - Referencing the middleware by class is not part of the public API.
 
 These failures occur before the request reaches the route handler.
+
+Applying the same named throttler to multiple routes on the same domain, directly or through a route group, shares its base budget for each identity. This matches Laravel's named rate limiters within that domain. Different throttler names or different route domains keep the budgets independent.
 
 The service provider also registers the middleware in Laravel's middleware
 priority list immediately after
@@ -171,7 +177,8 @@ return [
     /*
      * The throttlers, by name. A throttler is one entry, or a list of entries
      * that a request must all pass. Each entry takes defaults and "routes".
-     * Each finite "routes" entry has its own bucket.
+     * Base entries share their budget across routes; finite route overrides
+     * use route-specific buckets.
      */
     'throttlers' => [
         'login' => [
@@ -245,15 +252,19 @@ throttler is either:
 - a list of definition entries that a request must all pass.
 
 Each base definition inherits the shared `defaults` and may define its own
-`routes`. Each route override is a list of one or more entries. Each resulting
-finite entry has its own bucket. Route overrides are resolved independently for
-each base definition.
+`routes`. A base entry's bucket is shared by every route on the same domain that
+applies the named throttler for the same identity, unless a route override
+replaces that entry for the route. This matches Laravel's named rate limiters
+within that domain. A route override is a list of one or more entries that
+replaces its base entry for the matched route and uses a route-specific bucket.
+Route overrides are resolved independently for each base definition.
 
 Bucket indices are stable: a base entry uses its position in the throttler
 list, and its override entries use that position plus a zero-based sub-index
-(for example `1`, `1.0`, `1.1`). The effective order is the base list in
-declared order, with each matched override list replacing its base entry in
-place. Section 8 defines the bucket index, effective order, and cache key.
+(for example `1`, `1.0`, `1.1`). Each effective limit entry has its own bucket
+index. The effective order is the base list in declared order, with each matched
+override list replacing its base entry in place. Section 8 defines the shared
+base scope, route-override scope, bucket index, effective order, and cache key.
 
 ### 6.3 Route overrides
 
@@ -304,7 +315,8 @@ For example:
 When a route override matches, its list **replaces that base entry** for the
 request. Each override entry inherits any value it does not define from the
 matched base entry (including values inherited from `defaults`). All entries in
-a matched override list must pass.
+a matched override list must pass. The matched route then uses a route-specific
+bucket instead of the base entry's shared bucket, as defined in section 8.3.
 
 An explicit `null` counts as a defined value at every inheritance level. In
 particular, `response => null` in a base entry or override entry clears an
@@ -357,8 +369,8 @@ The middleware resolves a bucket identity from the request.
 
 Use `$request->ip()`.
 
-All requests from the same IP share the same budget for the same route scope,
-regardless of authentication state.
+All requests from the same IP share the same named throttler budget, regardless
+of authentication state or matched route.
 
 ### 7.2 Built-in `key = user`
 
@@ -444,22 +456,29 @@ See section 11.1 for the `KeyResolver` contract and example.
 
 ## 8. Bucket scoping
 
-Limits are scoped to the matched route and the named throttler, not globally to
-the application.
+Named throttlers follow Laravel's named rate limiter behavior within a route domain: the throttler name defines the base budget, not the matched route. Every route that applies `route-throttler:parent` on the same domain, including routes attached through a route group, draws from the same base budget for the same resolved identity.
 
-### 8.1 Route identity
+Route overrides are the exception. A matched override defines a route-specific budget, described in section 8.3.
 
-The route identity used in the cache key is:
+### 8.1 Base throttler scope
 
-1. the route name, when the matched route has one;
-2. otherwise, `HTTP method + "|" + route URI`.
+For a base entry, the bucket is derived from:
 
-If no route is available, use `HTTP method + "|" + request path`.
+- named throttler;
+- stable bucket index of the effective limit entry;
+- route domain (empty string when the route has no domain);
+- resolved key strategy (`ip`, `user`, `sanctum`, or
+  `custom:{configured-key-value}`);
+- resolved identifier.
+
+The matched route name, route URI, request path, and route group do not affect base buckets. The route domain does affect them: routes on different domains are isolated. Two routes on the same domain that apply the same named throttler and do not match an override for an entry therefore share one bucket for that entry and identity, even when they belong to different route groups.
 
 Examples:
 
-- named route: `admin.users.index`;
-- unnamed route: `GET|users/{user}`.
+- `route-throttler:parent` on both `GET /parent/test2` and `GET /parent/test3` shares one `parent` budget for the same user or guest IP on the same domain;
+- the same path on `a.example.com` and `b.example.com` uses independent base budgets;
+- `route-throttler:api` uses a separate budget from `route-throttler:parent`, even when both are applied to the same request;
+- two entries inside one throttler use different bucket indices and remain independent limits.
 
 ### 8.2 Effective order and bucket index
 
@@ -479,42 +498,44 @@ Changing one base entry's override list therefore does not renumber another
 base entry's buckets. Implementation code and tests must treat the index as an
 opaque stable token, not as an integer.
 
-### 8.3 Bucket key
+### 8.3 Route-override scope
 
-The bucket is derived from:
+A matched route override replaces its base entry for that route and uses a route-specific budget for that entry. In addition to the base scope, an override entry's bucket includes the matched route's identity:
 
-- named throttler;
-- stable bucket index of the effective limit entry;
-- route domain (empty string when the route has no domain);
-- route identity;
-- resolved key strategy (`ip`, `user`, `sanctum`, or
-  `custom:{configured-key-value}`);
-- resolved identifier.
+1. the route name, when the matched route has one;
+2. otherwise, `HTTP method + "|" + route URI`;
+3. if no route is available, `HTTP method + "|" + request path`.
 
-Conceptual cache key:
+The route domain remains a separate bucket component, so the same route override is isolated per domain. Route identity keeps route-specific overrides from colliding: two different routes that both match overrides use separate buckets, even when their override lists contain identical values. An override does not consume or extend the base entry's shared budget on other routes. This applies to every matched override, including one that only changes `response`.
+
+Base entries never include route identity in their buckets.
+
+### 8.4 Bucket key
+
+A base entry uses this conceptual cache key:
+
+```text
+route-throttler:{sha1(throttler|bucket-index|domain|key-strategy|identifier)}
+```
+
+A route-override entry uses this conceptual cache key:
 
 ```text
 route-throttler:{sha1(throttler|bucket-index|domain|route-identity|key-strategy|identifier)}
 ```
 
-The named throttler is always part of the cache key, so two throttlers applied
-to the same route never share a bucket. The bucket index separates multiple
-entries within one throttler, including overrides. The route domain keeps
-identical paths on different domains isolated.
-
 Consequences:
 
-- `GET /users/1` and `GET /users/2` share a bucket for the same client.
-- `GET /users/1` and `POST /users/1` are separate buckets.
-- Changing the configured key resolver starts a separate bucket, because the
-  configured key value is part of the key strategy.
-- A Sanctum token and the same user's session authentication use different
-  identifier prefixes, so their buckets never collide.
-- Adding or removing an entry in one override list does not change the bucket
-  index of unrelated base entries or of other override lists.
+- `GET /users/1` and `GET /users/2` share a base bucket for the same client on the same domain.
+- `GET /users/1` and `POST /users/1` also share a base bucket for the same client on the same domain when they apply the same named throttler; use different throttler names when methods need independent limits.
+- The same path and named throttler on different domains use independent base buckets.
+- Applying two different named throttlers to the same route keeps their buckets separate.
+- Changing the configured key resolver starts a separate bucket, because the configured key value is part of the key strategy.
+- A Sanctum token and the same user's session authentication use different identifier prefixes, so their buckets never collide.
+- Adding or removing an entry in one override list does not change the bucket index of unrelated base entries or of other override lists.
+- A route override creates a route-specific budget; it does not drain the base entry's budget used by other routes.
 
-Buckets must not leak raw IP addresses or user identifiers into cache keys;
-hash the composed signature.
+Buckets must not leak raw IP addresses or user identifiers into cache keys; hash the composed signature.
 
 ## 9. Request lifecycle
 
@@ -540,8 +561,11 @@ For each request passing through the middleware:
    - include the throttler name;
    - include the stable bucket index defined in section 8.2;
    - include the route domain;
-   - include the route identity;
-   - include the key strategy and resolved identifier.
+   - include the key strategy and resolved identifier;
+   - if the entry came from a matched route override, also include the
+     route identity defined in section 8.3.
+   Base entries do not include route identity, so they are shared across routes
+   on the same domain.
 8. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)` for every active entry
    before incrementing any counter.
 9. If any active limit is exceeded:
@@ -1182,10 +1206,11 @@ Consequences:
 - With the default priority, blocked requests are rejected before model binding
   and authorization, so a throttled request does not perform binding or policy
   work.
-- Route identity and static route overrides require only the resolved route,
-  which is available to every route middleware. Custom resolvers configured
-  with the default priority must not depend on `SubstituteBindings` or
-  `Authorize` having run.
+- Static route overrides require only the resolved route, which is available to
+  every route middleware. Base throttler buckets depend only on the route
+  domain, which is available to every route middleware. Custom resolvers
+  configured with the default priority must not depend on `SubstituteBindings`
+  or `Authorize` having run.
 - A custom resolver that needs bound route models can opt out of the default
   position by placing the middleware after `SubstituteBindings` in
   `bootstrap/app.php`:
@@ -1399,10 +1424,10 @@ Feature tests must cover at least:
     `InvalidArgumentException`.
 40. A resolver returning an empty key, or a max/window value below `1`, throws
     `UnexpectedValueException`.
-41. The bucket key includes the named throttler and the stable bucket index.
-42. An unnamed route uses method and route URI as its route identity.
-43. A named route uses its route name as its route identity.
-44. The same route URI on different domains uses independent buckets.
+41. Base and route-override buckets include the named throttler and the stable bucket index.
+42. An unnamed route's route override uses method and route URI in its bucket identity.
+43. A named route's route override uses its route name in its bucket identity.
+44. The same named throttler and identity use independent base buckets on different route domains.
 45. `RequestThrottled` is dispatched exactly once when a request is rejected.
 46. `RequestThrottled` is not dispatched for allowed requests.
 47. The event exposes a populated `RequestContext` and the blocking
@@ -1478,6 +1503,14 @@ Feature tests must cover at least:
 86. Ties across base and override entries follow the in-place effective order.
 87. An existing lower upstream `X-RateLimit-Remaining` preserves the upstream
     rate-limit headers.
+88. Two routes that apply the same named throttler, including routes in a route
+    group, share one base bucket per identity.
+89. A matched route override uses a route-specific bucket that does not consume
+    the base entry's shared budget on other routes.
+90. Two different routes with route overrides use separate buckets even when
+    their override values are identical.
+91. The same route override and identity use independent buckets on different
+    route domains.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -1503,16 +1536,22 @@ The package is complete when:
 - `routes` supports both a static map and a `RoutesResolver` implementation;
 - route overrides use stable bucket indices, so changing one override list does
   not renumber unrelated base-entry buckets;
+- a matched route override uses a route-specific bucket that does not consume
+  the base entry's shared budget on other routes;
 - `key`, `max_attempts`, and `window_seconds` accept either their built-in form
   or a contract implementation, with no separate resolver config keys;
 - `max_attempts` accepts `MaxAttempts::Unlimited` (or the normalized
   `unlimited` environment string) or a `MaxAttempts::Unlimited` result from a
   custom resolver, and unlimited entries are excluded from all rate-limit
   processing;
+- a named throttler's base entries define one shared budget per identity across
+  every route and group on the same domain that applies the throttler without a
+  matching route override, matching Laravel's named rate limiters within that
+  domain;
 - the named throttler, stable bucket index, and route domain are part of the
   cache key;
-- route identity uses the route name when available, otherwise HTTP method and
-  route URI;
+- route-override buckets additionally use route identity, which is the route
+  name when available, otherwise HTTP method and route URI;
 - IP and authenticated-user keys behave as specified, including the guest
   fallback;
 - `key = sanctum` isolates persisted Sanctum access tokens and falls back to
