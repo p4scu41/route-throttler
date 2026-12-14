@@ -24,7 +24,8 @@ The package exposes:
 - a `MaxAttempts::Unlimited` enum case for `max_attempts`;
 - a contract-based custom routes resolver and a contract-based custom response;
 - a `RequestThrottled` event dispatched whenever a request is rejected;
-- fail-fast configuration validation during application boot;
+- fail-fast static configuration validation during boot plus request-time
+  validation of resolver output;
 - standard Laravel rate-limit behavior: `429 Too Many Attempts` responses and
   `X-RateLimit-*` / `Retry-After` headers.
 
@@ -90,13 +91,11 @@ Rules:
 
 - The throttler name is required.
 - The name must exist in the `throttlers` configuration.
-- The throttler name is the only supported positional parameter.
-- Additional positional parameters are not supported and must throw
-  `InvalidArgumentException`.
+- The throttler name is the only supported positional parameter; additional
+  parameters must throw `InvalidArgumentException`.
 - Referencing the middleware by class is not part of the public API.
 
-A missing name, an unknown name, or extra parameters must fail loudly before the
-request reaches the route handler.
+These failures occur before the request reaches the route handler.
 
 The service provider also registers the middleware in Laravel's middleware
 priority list immediately after
@@ -134,9 +133,6 @@ Route::name('admin.')
     ->resource('users', UserController::class)
     ->middleware('route-throttler:admin');
 ```
-
-In the second example, routes such as `admin.users.index` are matched against
-the `admin` throttler's `routes` configuration.
 
 #### Route override matching
 
@@ -185,9 +181,9 @@ For example:
 ```
 
 When a route override matches, its list **replaces that base entry** for the
-request. It is not added on top of the base entry. Each override entry inherits
-any value it does not define from the matched base entry (including values
-inherited from `defaults`). All entries in a matched override list must pass.
+request. Each override entry inherits any value it does not define from the
+matched base entry (including values inherited from `defaults`). All entries in
+a matched override list must pass.
 
 An explicit `null` counts as a defined value at every inheritance level. In
 particular, `response => null` in a base entry or override entry clears an
@@ -309,9 +305,6 @@ their published configuration:
 ],
 ```
 
-The package's own default configuration never contains `key = sanctum`, so
-installing and booting the package does not require Sanctum.
-
 A definition entry accepts:
 
 | Key              | Accepted forms                                                       | Default |
@@ -324,16 +317,14 @@ A definition entry accepts:
 
 - `defaults` accepts `key`, `max_attempts`, `window_seconds`, and `response`.
   It does not accept `routes`.
-- A base entry inherits any missing values from `defaults`.
-- A route override entry inherits any missing values from its base entry.
 - Route override entries do not accept their own `routes` key.
 - An empty array for a named throttler is a single entry that inherits
   `defaults`.
 - `MaxAttempts::Unlimited` is the canonical unlimited value for `max_attempts`.
   The exact string `unlimited` is also accepted and normalized to the enum case
   for environment-variable support. The value is not valid for any other option.
-- The `sanctum` key strategy is opt-in. The default configuration never uses it,
-  so applications without `laravel/sanctum` are unaffected.
+- The `sanctum` key strategy is opt-in: the default configuration never uses it,
+  so installing and booting the package does not require `laravel/sanctum`.
 
 An entry with `max_attempts = MaxAttempts::Unlimited` is skipped entirely: it
 creates no bucket, consumes no counter, contributes no rate-limit headers, and
@@ -352,7 +343,8 @@ The configuration must work with `php artisan config:cache`.
 Custom resolvers are classes, not closures. Each resolver receives the current
 `Illuminate\Http\Request`. Each configured resolver value (class-string or
 binding key) is resolved from the container at most once per request, and its
-result is memoized for that request.
+result is memoized for that request, so its `resolve()` method runs at most once
+per request.
 
 A config value is treated as a custom resolver when it is not one of the
 built-in forms for that option. The validation gate described in section 8
@@ -634,21 +626,19 @@ Behavior:
 - The custom response class is resolved from the container to serve a blocked
   request. Boot validation may also resolve a container binding to verify its
   contract, but never calls `toResponse()`.
-- The returned response body and status are preserved.
+- The returned response body and status are preserved; the package does not
+  force status `429`. Returning `429` is recommended, but a custom response may
+  return another status (for example a redirect or a challenge page).
 - The package merges the standard rate-limit headers into the response only
   when the custom response did not already set them; custom values win.
-- The package does not force status `429`. Returning `429` is recommended, but
-  a custom response may return another status (for example a redirect or a
-  challenge page).
 - If `response` is `null`, the middleware throws
   `Illuminate\Http\Exceptions\ThrottleRequestsException`, preserving Laravel's
   default HTML/JSON `429` behavior.
 
-The effective response class can come from `defaults`, a throttler entry, or a
-route override entry. For a rejected request, the response comes from the
-selected blocking entry defined in section 7.2. If that entry resolves to
-`null`, the middleware throws the default exception even when a broader
-definition configured a custom response.
+For a rejected request, the response comes from the selected blocking entry
+defined in section 7.2. If that entry resolves to `null`, the middleware throws
+the default exception even when a broader definition configured a custom
+response.
 
 ### 4.6 Rejected request event
 
@@ -717,7 +707,6 @@ Behavior:
   first entry in the effective order defined in section 5.5.
 - The event is dispatched through Laravel's event dispatcher, so it works with
   `Event::fake()` and listener discovery.
-- Queued listeners may safely serialize the event.
 
 Example listener:
 
@@ -826,11 +815,10 @@ middleware resolves the identity through that class.
 
 Rules:
 
-- The resolver result must be a non-empty string.
 - The custom resolver replaces the built-in `ip` / `user` / `sanctum`
   behavior.
 - The resolver may return any identity (user ID, tenant ID, API-token hash,
-  etc.). Do not return a full cache key; the package hashes and scopes it.
+  etc.).
 
 ### 5.5 Route identity and bucket scope
 
@@ -896,8 +884,6 @@ Consequences:
 
 - `GET /users/1` and `GET /users/2` share a bucket for the same client.
 - `GET /users/1` and `POST /users/1` are separate buckets.
-- The same path on different domains uses separate buckets.
-- Two named throttlers never share a bucket, even on the same route.
 - Changing the configured key resolver starts a separate bucket, because the
   configured key value is part of the key strategy.
 - A Sanctum token and the same user's session authentication use different
@@ -953,11 +939,9 @@ For each request passing through the middleware:
 11. Pass the request to the next middleware/controller.
 12. Add success rate-limit headers for the active entries to the response.
 
-Each configured resolver value is resolved from the container at most once per
-request, and its result is memoized for that request, including
-`RoutesResolver` output shared across base entries. A resolver must be
-deterministic for the duration of that request. The middleware therefore calls
-each configured resolver at most once.
+Resolver values are resolved and memoized as described in section 4.4, so
+`RoutesResolver` output is shared across base entries. A resolver must be
+deterministic for the duration of the request.
 
 The counters are incremented **before** the downstream request runs, matching
 Laravel's throttle middleware semantics. A failed downstream request still
@@ -967,18 +951,6 @@ consume an attempt and therefore do not extend the lockout window.
 Exactly `max_attempts` requests are allowed per window for each active limit
 entry. For example, with `max_attempts = 5`, requests 1–5 pass and request 6 is
 rejected until the window expires.
-
-An unlimited entry is not an "active" entry: it creates no bucket, consumes no
-counter, adds no headers, and can never dispatch a rejection event. If a
-throttler contains both finite and unlimited entries, only the finite entries
-are enforced.
-
-The `RequestThrottled` event is dispatched for both response strategies and is
-never dispatched for allowed requests. It is also not dispatched when the
-throttler configuration itself is invalid, because no request is rejected by a
-rate limit in that case. The event holds only the serializable
-`RequestContext` and `RateLimitContext`; it never holds the live HTTP request
-object.
 
 ## 7. HTTP contract
 
@@ -1101,10 +1073,8 @@ The package validates all static package configuration during
   and the default exception response before validation.
 - Sanctum is optional. Boot validation checks for
   `Laravel\Sanctum\Sanctum` only when at least one static definition resolves
-  `key = sanctum`. References from named throttlers that no route currently
-  uses still count, because all static definitions are validated. A
-  `RoutesResolver` can return `key = sanctum` at runtime; that case is checked
-  by request-time validation.
+  `key = sanctum`, including unused definitions. A `RoutesResolver` can return
+  `key = sanctum` at runtime; that case is checked by request-time validation.
 
 Invalid configuration includes:
 
@@ -1127,11 +1097,6 @@ Invalid configuration includes:
 For invalid configuration or class contracts, throw `InvalidArgumentException`
 with a message naming the offending config path or throttler. Do not silently
 substitute defaults for invalid explicit values.
-
-Response classes are contract-checked at boot but never invoked during boot.
-`toResponse()` is called only when a request is blocked. Boot validation may
-resolve a container binding to verify its contract; class-string response
-configs are checked without instantiation.
 
 ### 8.3 Request-time validation
 
@@ -1156,7 +1121,7 @@ The following checks happen while handling a request:
 Invalid resolver results throw `UnexpectedValueException` naming the resolver.
 An override entry returned by `RoutesResolver` that fails the validation gate is
 an invalid resolver result and also throws `UnexpectedValueException` naming the
-resolver. Native return types enforce scalar result types.
+resolver.
 
 ## 9. Laravel integration
 
@@ -1181,9 +1146,8 @@ resolver. Native return types enforce scalar result types.
 Boot validation must run before any console-only publishing guard so it
 executes in both web and console contexts.
 
-Custom resolver and response classes are resolved through the application
-container by the middleware. The package does not need to bind the contracts
-unless the application wants to use interface binding keys in config.
+The package does not need to bind the resolver and response contracts unless
+the application wants to use interface binding keys in config.
 
 ### 9.2 Cache behavior
 
@@ -1288,7 +1252,6 @@ use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
 
 - Priority ordering applies only to non-global middleware. The middleware is
   still opt-in and must be attached to a route or route group.
-- The middleware may be applied to individual routes or route groups.
 - Route override matching relies on the route being resolved, so the middleware
   must run after route resolution (normal Laravel route middleware behavior).
 - The middleware has no effect on console commands or queued jobs.
@@ -1305,10 +1268,9 @@ The implementation uses classes from:
 - `illuminate/support` — service provider integration;
 - `symfony/http-foundation` — `Response` return type for custom responses.
 
-The Foundation HTTP kernel is used for priority registration when it is
-available, as it is in every Laravel application. It must not become a hard
-package dependency: the router fallback in section 9.3 keeps the package
-functional when the concrete kernel class is absent.
+The Foundation HTTP kernel is used for priority registration when available but
+must not become a hard package dependency; the section 9.3 router fallback keeps
+the package functional without it.
 
 `laravel/sanctum` is an optional integration and must never appear in the
 package's `require` section. It may be installed as a `require-dev` dependency
