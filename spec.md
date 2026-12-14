@@ -71,9 +71,18 @@ The initial version does **not** include:
 
 These can be added later without breaking the public API described here.
 
-## 4. Public API
+## 4. Core concepts
 
-### 4.1 Middleware alias
+- **Throttler**: a named profile under `throttlers` that contains one or more limit entries and may define route overrides.
+- **Limit entry**: one effective `key`, `max_attempts`, `window_seconds`, and `response` combination.
+- **Active entry**: a finite limit entry that participates in the current request. Unlimited entries are never active.
+- **Route override**: a list of limit entries that replaces a base entry for a matching route.
+- **Effective entry**: a base or override entry after inheritance, validation, and unlimited filtering, ready to create a bucket.
+- **Key strategy**: the mechanism that derives the rate-limit identity from the request (`ip`, `user`, `sanctum`, or a custom resolver).
+- **Bucket**: one cache counter for a throttler, effective entry, route, and identity.
+- **Rejection**: the state where at least one active entry has no attempts remaining.
+
+## 5. Middleware usage
 
 The service provider registers the alias `route-throttler` for
 `P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests`.
@@ -85,6 +94,12 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/registration', RegistrationController::class)
     ->middleware('route-throttler:registration');
+```
+
+```php
+Route::name('admin.')
+    ->resource('users', UserController::class)
+    ->middleware('route-throttler:admin');
 ```
 
 Rules:
@@ -102,99 +117,13 @@ priority list immediately after
 `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`, so that by default
 authenticated users are available to `key = user` and Sanctum tokens to
 `key = sanctum` even when a route lists the throttler before its `auth`
-middleware. Section 9.3 defines the ordering contract.
+middleware. Section 14 defines the ordering contract.
 
-### 4.2 Named throttlers and per-route overrides
+## 6. Configuration
 
-Named throttlers are defined under `throttlers` in the configuration file. A
-throttler is either:
+The package is configured through `config/route-throttler.php`. The sections below move from the complete file to named throttlers, route overrides, and the accepted values for each option.
 
-- one definition entry; or
-- a list of definition entries that a request must all pass.
-
-Each base definition inherits the shared `defaults` and may define its own
-`routes`. Each route override is a list of one or more entries. Each resulting
-finite entry has its own bucket. Route overrides are resolved independently for
-each base definition.
-
-Bucket indices are stable: a base entry uses its position in the throttler
-list, and its override entries use that position plus a zero-based sub-index
-(for example `1`, `1.0`, `1.1`). The effective order is the base list in
-declared order, with each matched override list replacing its base entry in
-place. Section 5.5 defines both rules for cache keys and tie-breaking.
-
-```php
-Route::get('/registration', RegistrationController::class)
-    ->middleware('route-throttler:registration');
-```
-
-```php
-Route::name('admin.')
-    ->resource('users', UserController::class)
-    ->middleware('route-throttler:admin');
-```
-
-#### Route override matching
-
-A `routes` map can be keyed by:
-
-- **route name** — for example `admin.users.index`;
-- **HTTP method + `_` + route URI** — for example `POST_users`;
-- **route URI only** — for example `users`.
-
-The URI is Laravel's matched route URI (for example `users/{user}`), without a
-leading slash. The HTTP method is uppercase.
-
-Matching precedence is:
-
-1. exact route name;
-2. `METHOD_uri`;
-3. `uri`.
-
-Only the first matching key is used. If no key matches, the base definition is
-used.
-
-For example:
-
-```php
-'throttlers' => [
-    'admin' => [
-        'key' => 'user',
-        'max_attempts' => 100,
-        'window_seconds' => 60,
-        'routes' => [
-            'admin.users.index' => [
-                [
-                    'max_attempts' => 120,
-                    // Inherits key and window_seconds from the parent entry.
-                ],
-            ],
-            'POST_users' => [
-                [
-                    'max_attempts' => 3,
-                    'window_seconds' => 60,
-                ],
-            ],
-        ],
-    ],
-],
-```
-
-When a route override matches, its list **replaces that base entry** for the
-request. Each override entry inherits any value it does not define from the
-matched base entry (including values inherited from `defaults`). All entries in
-a matched override list must pass.
-
-An explicit `null` counts as a defined value at every inheritance level. In
-particular, `response => null` in a base entry or override entry clears an
-inherited custom response and selects the default exception.
-
-If a base definition's `routes` value is a class/container binding implementing
-`RoutesResolver`, the resolver returns the override entries for the current
-request instead of using a static map. Returning an empty list means the base
-definition applies.
-
-### 4.3 Configuration file
+### 6.1 Configuration file
 
 The package ships `config/route-throttler.php` and merges it under the
 `route-throttler` key. Applications may publish it with the
@@ -305,6 +234,89 @@ their published configuration:
 ],
 ```
 
+The configuration must work with `php artisan config:cache`.
+
+### 6.2 Named throttlers
+
+Named throttlers are defined under `throttlers` in the configuration file. A
+throttler is either:
+
+- one definition entry; or
+- a list of definition entries that a request must all pass.
+
+Each base definition inherits the shared `defaults` and may define its own
+`routes`. Each route override is a list of one or more entries. Each resulting
+finite entry has its own bucket. Route overrides are resolved independently for
+each base definition.
+
+Bucket indices are stable: a base entry uses its position in the throttler
+list, and its override entries use that position plus a zero-based sub-index
+(for example `1`, `1.0`, `1.1`). The effective order is the base list in
+declared order, with each matched override list replacing its base entry in
+place. Section 8 defines the bucket index, effective order, and cache key.
+
+### 6.3 Route overrides
+
+A `routes` map can be keyed by:
+
+- **route name** — for example `admin.users.index`;
+- **HTTP method + `_` + route URI** — for example `POST_users`;
+- **route URI only** — for example `users`.
+
+The URI is Laravel's matched route URI (for example `users/{user}`), without a
+leading slash. The HTTP method is uppercase.
+
+Matching precedence is:
+
+1. exact route name;
+2. `METHOD_uri`;
+3. `uri`.
+
+Only the first matching key is used. If no key matches, the base definition is
+used.
+
+For example:
+
+```php
+'throttlers' => [
+    'admin' => [
+        'key' => 'user',
+        'max_attempts' => 100,
+        'window_seconds' => 60,
+        'routes' => [
+            'admin.users.index' => [
+                [
+                    'max_attempts' => 120,
+                    // Inherits key and window_seconds from the parent entry.
+                ],
+            ],
+            'POST_users' => [
+                [
+                    'max_attempts' => 3,
+                    'window_seconds' => 60,
+                ],
+            ],
+        ],
+    ],
+],
+```
+
+When a route override matches, its list **replaces that base entry** for the
+request. Each override entry inherits any value it does not define from the
+matched base entry (including values inherited from `defaults`). All entries in
+a matched override list must pass.
+
+An explicit `null` counts as a defined value at every inheritance level. In
+particular, `response => null` in a base entry or override entry clears an
+inherited custom response and selects the default exception.
+
+If a base definition's `routes` value is a class/container binding implementing
+`RoutesResolver`, the resolver returns the override entries for the current
+request instead of using a static map. Returning an empty list means the base
+definition applies.
+
+### 6.4 Accepted configuration values
+
 A definition entry accepts:
 
 | Key              | Accepted forms                                                       | Default |
@@ -336,21 +348,304 @@ dependency injection and interface bindings are supported. The configured value
 may be a concrete class name or a container binding key that resolves to an
 implementation of the required contract.
 
-The configuration must work with `php artisan config:cache`.
 
-### 4.4 Contract-based resolvers
+## 7. Key resolution
 
-Custom resolvers are classes, not closures. Each resolver receives the current
-`Illuminate\Http\Request`. Each configured resolver value (class-string or
-binding key) is resolved from the container at most once per request, and its
-result is memoized for that request, so its `resolve()` method runs at most once
-per request.
+The middleware resolves a bucket identity from the request.
+
+### 7.1 Built-in `key = ip`
+
+Use `$request->ip()`.
+
+All requests from the same IP share the same budget for the same route scope,
+regardless of authentication state.
+
+### 7.2 Built-in `key = user`
+
+Use the authenticated user's identifier:
+
+```php
+$request->user()?->getAuthIdentifier()
+```
+
+The identifier is cast to a string.
+
+If no authenticated user is available, the middleware falls back to
+`$request->ip()`. This prevents guests from being completely unthrottled and
+avoids throwing a 500 error when the middleware is accidentally placed before
+authentication middleware.
+
+When using `key = user`, the middleware is registered after
+`Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` in Laravel's
+middleware priority list (section 14). By default, authentication therefore
+runs first even when a route lists `route-throttler` before `auth`, and
+`$request->user()` is populated. The IP fallback still applies to guests and to
+applications that override the default priority placement.
+
+### 7.3 Built-in `key = sanctum`
+
+Use the Sanctum access token when one authenticated the request, with a
+fallback chain:
+
+1. **Persisted access token** — when the authenticated user's
+   `currentAccessToken()` returns an object with a non-empty primary key:
+   identifier `token:{id}`.
+2. **Authenticated user without a persisted token** — for example Sanctum's
+   `TransientToken` used by SPA cookie authentication, or any user model that
+   does not expose `currentAccessToken()`: identifier
+   `user:{auth identifier}`.
+3. **Guest** — identifier `ip:{ip}`.
+
+Only the token's primary key is used. The plaintext bearer token, its hash, and
+its abilities are never read by the package, stored, or included in the bucket.
+
+The resolved key strategy is `sanctum` for all three cases. The identifier
+prefix (`token:`, `user:`, `ip:`) keeps the fallback modes from producing
+colliding identifiers.
+
+Implementation rules:
+
+- `sanctum` is recognized as a built-in key value before class/binding
+  resolution.
+- The strategy must not type-hint or extend Sanctum classes. Detect the package
+  with `class_exists(\Laravel\Sanctum\Sanctum::class)` only when the strategy is
+  actually configured.
+- Resolve the user through `$request->user()`. Call `currentAccessToken()` only
+  when the user object exposes that method.
+- Read the token key through `getKey()` when the method exists; treat a null or
+  empty key as "no persisted token".
+- Cast the token key and the user identifier to strings.
+- Keep the availability check behind a small internal method or collaborator so
+  tests can exercise both the installed and absent paths without uninstalling
+  Sanctum.
+
+Authentication middleware must run before this strategy. The package's default
+priority placement after `AuthenticatesRequests` (section 14) covers
+`auth:sanctum` and any other guard implementing the contract.
+
+If static configuration uses `key = sanctum` and `laravel/sanctum` is not
+installed, boot validation fails with `InvalidArgumentException`. A
+`key = sanctum` returned by a `RoutesResolver` is rejected at request time.
+Applications that never configure `sanctum` do not need the package.
+
+### 7.4 Custom key resolver
+
+When `key` is a class or container binding that resolves to a `KeyResolver`, the
+middleware resolves the identity through that class.
+
+Rules:
+
+- The custom resolver replaces the built-in `ip` / `user` / `sanctum`
+  behavior.
+- The resolver may return any identity (user ID, tenant ID, API-token hash,
+  etc.).
+
+See section 11.1 for the `KeyResolver` contract and example.
+
+## 8. Bucket scoping
+
+Limits are scoped to the matched route and the named throttler, not globally to
+the application.
+
+### 8.1 Route identity
+
+The route identity used in the cache key is:
+
+1. the route name, when the matched route has one;
+2. otherwise, `HTTP method + "|" + route URI`.
+
+If no route is available, use `HTTP method + "|" + request path`.
+
+Examples:
+
+- named route: `admin.users.index`;
+- unnamed route: `GET|users/{user}`.
+
+### 8.2 Effective order and bucket index
+
+The effective order of limit entries for a throttler is:
+
+1. base entries in their declared order;
+2. each matched override list replacing its base entry in place;
+3. override entries in their list order.
+
+The bucket index is stable across unrelated configuration changes:
+
+- a base entry uses its 1-based position in the throttler list (`1`, `2`, …);
+- an override entry uses its parent base position plus a zero-based sub-index
+  (`1.0`, `1.1`, …).
+
+Changing one base entry's override list therefore does not renumber another
+base entry's buckets. Implementation code and tests must treat the index as an
+opaque stable token, not as an integer.
+
+### 8.3 Bucket key
+
+The bucket is derived from:
+
+- named throttler;
+- stable bucket index of the effective limit entry;
+- route domain (empty string when the route has no domain);
+- route identity;
+- resolved key strategy (`ip`, `user`, `sanctum`, or
+  `custom:{configured-key-value}`);
+- resolved identifier.
+
+Conceptual cache key:
+
+```text
+route-throttler:{sha1(throttler|bucket-index|domain|route-identity|key-strategy|identifier)}
+```
+
+The named throttler is always part of the cache key, so two throttlers applied
+to the same route never share a bucket. The bucket index separates multiple
+entries within one throttler, including overrides. The route domain keeps
+identical paths on different domains isolated.
+
+Consequences:
+
+- `GET /users/1` and `GET /users/2` share a bucket for the same client.
+- `GET /users/1` and `POST /users/1` are separate buckets.
+- Changing the configured key resolver starts a separate bucket, because the
+  configured key value is part of the key strategy.
+- A Sanctum token and the same user's session authentication use different
+  identifier prefixes, so their buckets never collide.
+- Adding or removing an entry in one override list does not change the bucket
+  index of unrelated base entries or of other override lists.
+
+Buckets must not leak raw IP addresses or user identifiers into cache keys;
+hash the composed signature.
+
+## 9. Request lifecycle
+
+For each request passing through the middleware:
+
+1. Read the throttler name from the middleware parameter.
+   - Missing, unknown, or extra parameters are invalid.
+2. Load the named throttler definition and merge every base entry with
+   `defaults`.
+3. For each base entry, validate its `routes` form through the validation gate
+   described in section 13, then resolve its effective limit set:
+   - if `routes` is an array, find the most specific matching route key;
+   - if `routes` is a `RoutesResolver`, resolve the override entries;
+   - if a non-empty override list is returned, use it instead of the base entry;
+   - otherwise use the base entry.
+4. Merge each override entry with its parent base entry, excluding `routes`.
+5. Pass every effective `key`, `max_attempts`, `window_seconds`, and `response`
+   value through the same validation gate.
+6. Remove entries whose effective `max_attempts` is unlimited from the active
+   limit set. If no active entries remain, pass the request downstream without
+   rate-limit processing or headers.
+7. Build one bucket per active limit entry:
+   - include the throttler name;
+   - include the stable bucket index defined in section 8.2;
+   - include the route domain;
+   - include the route identity;
+   - include the key strategy and resolved identifier.
+8. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)` for every active entry
+   before incrementing any counter.
+9. If any active limit is exceeded:
+   - do **not** increment any counter;
+   - calculate `availableIn` for every exceeded entry;
+   - select the blocking entry with the greatest `availableIn` (the one that
+     becomes available last); ties use the first entry in effective order;
+   - calculate `$retryAfter = max(1, $availableIn)` for the selected entry;
+   - build a `RateLimitContext` and a `RequestContext` for the selected entry;
+   - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
+   - if the selected entry has a custom `RateLimitResponse`, render it and
+     merge the headers from section 10.2 into that response, then return it;
+   - otherwise, merge the headers from section 10.2 into the
+     `ThrottleRequestsException` and throw it.
+10. Otherwise call `RateLimiter::hit($key, $windowSeconds)` for every active
+    entry.
+11. Pass the request to the next middleware/controller.
+12. Add success rate-limit headers for the active entries to the response.
+
+Resolver values are resolved and memoized as described in section 11, so
+`RoutesResolver` output is shared across base entries. A resolver must be
+deterministic for the duration of the request.
+
+The counters are incremented **before** the downstream request runs, matching
+Laravel's throttle middleware semantics. A failed downstream request still
+consumes an attempt from every active entry. Requests rejected with `429` do not
+consume an attempt and therefore do not extend the lockout window.
+
+Exactly `max_attempts` requests are allowed per window for each active limit
+entry. For example, with `max_attempts = 5`, requests 1–5 pass and request 6 is
+rejected until the window expires.
+
+## 10. HTTP response contract
+
+### 10.1 Allowed requests
+
+The response is returned unchanged, with these headers added. If the response
+already has an `X-RateLimit-Remaining` header whose value is lower than the
+package would set, an upstream limit is stricter: the existing
+`X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers
+are preserved and the package does not add its own. Otherwise, the package sets
+its headers, replacing same-name headers already present.
+
+```http
+X-RateLimit-Limit: 5
+X-RateLimit-Remaining: 4
+```
+
+`X-RateLimit-Remaining` is calculated after the current request has consumed
+an attempt and must never be negative.
+
+When a throttler has multiple active limit entries, the headers represent the
+most restrictive entry, i.e. the entry with the lowest remaining value. Ties
+use the first entry in effective order, as defined in section 8.2. Unlimited
+entries never contribute rate-limit headers. If every entry is unlimited, no
+rate-limit headers are added.
+
+### 10.2 Blocked requests
+
+By default, the middleware throws `ThrottleRequestsException`, letting Laravel
+render the standard `429 Too Many Attempts` response for HTML and JSON clients.
+
+Headers on the exception:
+
+```http
+X-RateLimit-Limit: 5
+X-RateLimit-Remaining: 0
+Retry-After: 42
+X-RateLimit-Reset: 1765552800
+```
+
+- The header values come from the blocking entry that will become available
+  last (the entry with the greatest `availableIn`). Ties use the first entry in
+  effective order, as defined in section 8.2.
+- `Retry-After` is the whole number of seconds until that bucket resets, with a
+  minimum of `1`.
+- `X-RateLimit-Reset` is the Unix timestamp at which that bucket becomes
+  available again.
+
+When multiple limits are exceeded, `Retry-After` must reflect the longest
+remaining lockout across all exceeded entries. Using the first blocking entry
+could advertise a shorter delay, causing the client to retry while another
+bucket is still blocked and immediately receive another `429`.
+
+When the selected blocking entry has a custom `RateLimitResponse`, its response
+replaces the exception. The middleware merges the same standard headers into
+that response when they are not already present. Header values explicitly set
+by the custom response take precedence.
+
+In both cases, the middleware dispatches `RequestThrottled` before returning
+the response or throwing the exception.
+
+The default package behavior must not introduce a custom error envelope for
+`429` responses.
+
+## 11. Extension points
+
+The package exposes contract-based extension points for key resolution, max attempts, window duration, route overrides, and blocked responses. Resolver values are classes, not closures. Each resolver receives the current `Illuminate\Http\Request`. Each configured resolver value (class-string or binding key) is resolved from the container at most once per request, and its result is memoized for that request, so its `resolve()` method runs at most once per request.
 
 A config value is treated as a custom resolver when it is not one of the
-built-in forms for that option. The validation gate described in section 8
+built-in forms for that option. The validation gate described in section 13
 then checks that the value resolves to the required contract.
 
-#### Key resolver
+### 11.1 Key resolver
 
 Contract: `P4scu41\RouteThrottler\Contracts\KeyResolver`
 
@@ -395,7 +690,7 @@ final class TenantKeyResolver implements KeyResolver
 The returned value is an identity, not a complete cache key. It must be a
 non-empty string.
 
-#### Max-attempts resolver
+### 11.2 Max-attempts resolver
 
 Contract: `P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver`
 
@@ -459,7 +754,7 @@ The returned value must be an integer greater than or equal to `1`, or
 `MaxAttempts::Unlimited`. Returning the enum case has the same effect as using
 it directly in the configuration.
 
-#### Window-seconds resolver
+### 11.3 Window-seconds resolver
 
 Contract: `P4scu41\RouteThrottler\Contracts\WindowSecondsResolver`
 
@@ -497,7 +792,7 @@ final class PlanWindowSecondsResolver implements WindowSecondsResolver
 
 The returned value must be greater than or equal to `1`.
 
-#### Routes resolver
+### 11.4 Routes resolver
 
 Contract: `P4scu41\RouteThrottler\Contracts\RoutesResolver`
 
@@ -553,7 +848,7 @@ A routes resolver returns the override entries directly; it does not return the
 static route-key map. Each returned entry is merged with the parent base entry
 using the same inheritance rules as static overrides.
 
-### 4.5 Custom blocked response
+### 11.5 Custom blocked responses
 
 Contract: `P4scu41\RouteThrottler\Contracts\RateLimitResponse`
 
@@ -636,11 +931,13 @@ Behavior:
   default HTML/JSON `429` behavior.
 
 For a rejected request, the response comes from the selected blocking entry
-defined in section 7.2. If that entry resolves to `null`, the middleware throws
+defined in section 10.2. If that entry resolves to `null`, the middleware throws
 the default exception even when a broader definition configured a custom
 response.
 
-### 4.6 Rejected request event
+## 12. Events
+
+### 12.1 RequestThrottled event
 
 Every rejected request dispatches a Laravel event:
 
@@ -660,6 +957,8 @@ final readonly class RequestThrottled
     ) {}
 }
 ```
+
+### 12.2 Request context
 
 `RequestContext` is a queue-safe snapshot of the request:
 
@@ -691,7 +990,7 @@ The event intentionally does **not** contain the live
 models, closures, or the response. All event payload fields are scalar values in
 readonly objects, so the event can be serialized safely by queued listeners.
 
-Behavior:
+### 12.3 Event behavior
 
 - The event is dispatched exactly once for every request that is rejected by
   a rate limit.
@@ -702,9 +1001,9 @@ Behavior:
   path.
 - It is not dispatched for allowed requests.
 - When multiple limit entries are exceeded, one event is dispatched with the
-  context of the blocking entry selected in section 6: the entry with the
+  context of the blocking entry selected in section 9: the entry with the
   greatest `availableIn` (the one that becomes available last). Ties use the
-  first entry in the effective order defined in section 5.5.
+  first entry in the effective order defined in section 8.2.
 - The event is dispatched through Laravel's event dispatcher, so it works with
   `Event::fake()` and listener discovery.
 
@@ -729,302 +1028,16 @@ final class RecordThrottledRequest
 }
 ```
 
-## 5. Key resolution
-
-The middleware resolves a bucket identity from the request.
-
-### 5.1 Built-in `key = ip`
-
-Use `$request->ip()`.
-
-All requests from the same IP share the same budget for the same route scope,
-regardless of authentication state.
-
-### 5.2 Built-in `key = user`
-
-Use the authenticated user's identifier:
-
-```php
-$request->user()?->getAuthIdentifier()
-```
-
-The identifier is cast to a string.
-
-If no authenticated user is available, the middleware falls back to
-`$request->ip()`. This prevents guests from being completely unthrottled and
-avoids throwing a 500 error when the middleware is accidentally placed before
-authentication middleware.
-
-When using `key = user`, the middleware is registered after
-`Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` in Laravel's
-middleware priority list (section 9.3). By default, authentication therefore
-runs first even when a route lists `route-throttler` before `auth`, and
-`$request->user()` is populated. The IP fallback still applies to guests and to
-applications that override the default priority placement.
-
-### 5.3 Built-in `key = sanctum`
-
-Use the Sanctum access token when one authenticated the request, with a
-fallback chain:
-
-1. **Persisted access token** — when the authenticated user's
-   `currentAccessToken()` returns an object with a non-empty primary key:
-   identifier `token:{id}`.
-2. **Authenticated user without a persisted token** — for example Sanctum's
-   `TransientToken` used by SPA cookie authentication, or any user model that
-   does not expose `currentAccessToken()`: identifier
-   `user:{auth identifier}`.
-3. **Guest** — identifier `ip:{ip}`.
-
-Only the token's primary key is used. The plaintext bearer token, its hash, and
-its abilities are never read by the package, stored, or included in the bucket.
-
-The resolved key strategy is `sanctum` for all three cases. The identifier
-prefix (`token:`, `user:`, `ip:`) keeps the fallback modes from producing
-colliding identifiers.
-
-Implementation rules:
-
-- `sanctum` is recognized as a built-in key value before class/binding
-  resolution.
-- The strategy must not type-hint or extend Sanctum classes. Detect the package
-  with `class_exists(\Laravel\Sanctum\Sanctum::class)` only when the strategy is
-  actually configured.
-- Resolve the user through `$request->user()`. Call `currentAccessToken()` only
-  when the user object exposes that method.
-- Read the token key through `getKey()` when the method exists; treat a null or
-  empty key as "no persisted token".
-- Cast the token key and the user identifier to strings.
-- Keep the availability check behind a small internal method or collaborator so
-  tests can exercise both the installed and absent paths without uninstalling
-  Sanctum.
-
-Authentication middleware must run before this strategy. The package's default
-priority placement after `AuthenticatesRequests` (section 9.3) covers
-`auth:sanctum` and any other guard implementing the contract.
-
-If static configuration uses `key = sanctum` and `laravel/sanctum` is not
-installed, boot validation fails with `InvalidArgumentException`. A
-`key = sanctum` returned by a `RoutesResolver` is rejected at request time.
-Applications that never configure `sanctum` do not need the package.
-
-### 5.4 Custom key resolver
-
-When `key` is a class or container binding that resolves to a `KeyResolver`, the
-middleware resolves the identity through that class.
-
-Rules:
-
-- The custom resolver replaces the built-in `ip` / `user` / `sanctum`
-  behavior.
-- The resolver may return any identity (user ID, tenant ID, API-token hash,
-  etc.).
-
-### 5.5 Route identity and bucket scope
-
-Limits are scoped to the matched route and the named throttler, not globally to
-the application.
-
-#### Route identity
-
-The route identity used in the cache key is:
-
-1. the route name, when the matched route has one;
-2. otherwise, `HTTP method + "|" + route URI`.
-
-If no route is available, use `HTTP method + "|" + request path`.
-
-Examples:
-
-- named route: `admin.users.index`;
-- unnamed route: `GET|users/{user}`.
-
-#### Effective order and bucket index
-
-The effective order of limit entries for a throttler is:
-
-1. base entries in their declared order;
-2. each matched override list replacing its base entry in place;
-3. override entries in their list order.
-
-The bucket index is stable across unrelated configuration changes:
-
-- a base entry uses its 1-based position in the throttler list (`1`, `2`, …);
-- an override entry uses its parent base position plus a zero-based sub-index
-  (`1.0`, `1.1`, …).
-
-Changing one base entry's override list therefore does not renumber another
-base entry's buckets. Implementation code and tests must treat the index as an
-opaque stable token, not as an integer.
-
-#### Bucket key
-
-The bucket is derived from:
-
-- named throttler;
-- stable bucket index of the effective limit entry;
-- route domain (empty string when the route has no domain);
-- route identity;
-- resolved key strategy (`ip`, `user`, `sanctum`, or
-  `custom:{configured-key-value}`);
-- resolved identifier.
-
-Conceptual cache key:
-
-```text
-route-throttler:{sha1(throttler|bucket-index|domain|route-identity|key-strategy|identifier)}
-```
-
-The named throttler is always part of the cache key, so two throttlers applied
-to the same route never share a bucket. The bucket index separates multiple
-entries within one throttler, including overrides. The route domain keeps
-identical paths on different domains isolated.
-
-Consequences:
-
-- `GET /users/1` and `GET /users/2` share a bucket for the same client.
-- `GET /users/1` and `POST /users/1` are separate buckets.
-- Changing the configured key resolver starts a separate bucket, because the
-  configured key value is part of the key strategy.
-- A Sanctum token and the same user's session authentication use different
-  identifier prefixes, so their buckets never collide.
-- Adding or removing an entry in one override list does not change the bucket
-  index of unrelated base entries or of other override lists.
-
-Buckets must not leak raw IP addresses or user identifiers into cache keys;
-hash the composed signature.
-
-## 6. Request lifecycle
-
-For each request passing through the middleware:
-
-1. Read the throttler name from the middleware parameter.
-   - Missing, unknown, or extra parameters are invalid.
-2. Load the named throttler definition and merge every base entry with
-   `defaults`.
-3. For each base entry, validate its `routes` form through the validation gate
-   described in section 8, then resolve its effective limit set:
-   - if `routes` is an array, find the most specific matching route key;
-   - if `routes` is a `RoutesResolver`, resolve the override entries;
-   - if a non-empty override list is returned, use it instead of the base entry;
-   - otherwise use the base entry.
-4. Merge each override entry with its parent base entry, excluding `routes`.
-5. Pass every effective `key`, `max_attempts`, `window_seconds`, and `response`
-   value through the same validation gate.
-6. Remove entries whose effective `max_attempts` is unlimited from the active
-   limit set. If no active entries remain, pass the request downstream without
-   rate-limit processing or headers.
-7. Build one bucket per active limit entry:
-   - include the throttler name;
-   - include the stable bucket index defined in section 5.5;
-   - include the route domain;
-   - include the route identity;
-   - include the key strategy and resolved identifier.
-8. Ask `RateLimiter::tooManyAttempts($key, $maxAttempts)` for every active entry
-   before incrementing any counter.
-9. If any active limit is exceeded:
-   - do **not** increment any counter;
-   - calculate `availableIn` for every exceeded entry;
-   - select the blocking entry with the greatest `availableIn` (the one that
-     becomes available last); ties use the first entry in effective order;
-   - calculate `$retryAfter = max(1, $availableIn)` for the selected entry;
-   - build a `RateLimitContext` and a `RequestContext` for the selected entry;
-   - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
-   - if the selected entry has a custom `RateLimitResponse`, render it and
-     merge the headers from section 7.2 into that response, then return it;
-   - otherwise, merge the headers from section 7.2 into the
-     `ThrottleRequestsException` and throw it.
-10. Otherwise call `RateLimiter::hit($key, $windowSeconds)` for every active
-    entry.
-11. Pass the request to the next middleware/controller.
-12. Add success rate-limit headers for the active entries to the response.
-
-Resolver values are resolved and memoized as described in section 4.4, so
-`RoutesResolver` output is shared across base entries. A resolver must be
-deterministic for the duration of the request.
-
-The counters are incremented **before** the downstream request runs, matching
-Laravel's throttle middleware semantics. A failed downstream request still
-consumes an attempt from every active entry. Requests rejected with `429` do not
-consume an attempt and therefore do not extend the lockout window.
-
-Exactly `max_attempts` requests are allowed per window for each active limit
-entry. For example, with `max_attempts = 5`, requests 1–5 pass and request 6 is
-rejected until the window expires.
-
-## 7. HTTP contract
-
-### 7.1 Allowed requests
-
-The response is returned unchanged, with these headers added. If the response
-already has an `X-RateLimit-Remaining` header whose value is lower than the
-package would set, an upstream limit is stricter: the existing
-`X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` headers
-are preserved and the package does not add its own. Otherwise, the package sets
-its headers, replacing same-name headers already present.
-
-```http
-X-RateLimit-Limit: 5
-X-RateLimit-Remaining: 4
-```
-
-`X-RateLimit-Remaining` is calculated after the current request has consumed
-an attempt and must never be negative.
-
-When a throttler has multiple active limit entries, the headers represent the
-most restrictive entry, i.e. the entry with the lowest remaining value. Ties
-use the first entry in effective order, as defined in section 5.5. Unlimited
-entries never contribute rate-limit headers. If every entry is unlimited, no
-rate-limit headers are added.
-
-### 7.2 Blocked requests
-
-By default, the middleware throws `ThrottleRequestsException`, letting Laravel
-render the standard `429 Too Many Attempts` response for HTML and JSON clients.
-
-Headers on the exception:
-
-```http
-X-RateLimit-Limit: 5
-X-RateLimit-Remaining: 0
-Retry-After: 42
-X-RateLimit-Reset: 1765552800
-```
-
-- The header values come from the blocking entry that will become available
-  last (the entry with the greatest `availableIn`). Ties use the first entry in
-  effective order, as defined in section 5.5.
-- `Retry-After` is the whole number of seconds until that bucket resets, with a
-  minimum of `1`.
-- `X-RateLimit-Reset` is the Unix timestamp at which that bucket becomes
-  available again.
-
-When multiple limits are exceeded, `Retry-After` must reflect the longest
-remaining lockout across all exceeded entries. Using the first blocking entry
-could advertise a shorter delay, causing the client to retry while another
-bucket is still blocked and immediately receive another `429`.
-
-When the selected blocking entry has a custom `RateLimitResponse`, its response
-replaces the exception. The middleware merges the same standard headers into
-that response when they are not already present. Header values explicitly set
-by the custom response take precedence.
-
-In both cases, the middleware dispatches `RequestThrottled` before returning
-the response or throwing the exception.
-
-The default package behavior must not introduce a custom error envelope for
-`429` responses.
-
-## 8. Validation gate
+## 13. Validation
 
 Every effective `key`, `max_attempts`, `window_seconds`, `response`, and
 `routes` value passes through one validation gate, regardless of whether it came
 from `defaults`, a throttler entry, a static route override entry, or a
-`RoutesResolver` result. Section 8.1 defines the accepted forms; section 8.2
-applies the gate to static configuration at boot, and section 8.3 applies it to
+`RoutesResolver` result. Section 13.1 defines the accepted forms; section 13.2
+applies the gate to static configuration at boot, and section 13.3 applies it to
 resolver output at request time.
 
-### 8.1 Accepted values
+### 13.1 Accepted values
 
 | Option           | Built-in form                                                                 | Custom form                                      |
 |------------------|-------------------------------------------------------------------------------|--------------------------------------------------|
@@ -1051,7 +1064,7 @@ For `routes`:
 - an array is a static route-key map;
 - any other value must resolve to a `RoutesResolver`.
 
-### 8.2 Boot-time static configuration validation
+### 13.2 Boot-time static configuration validation
 
 The package validates all static package configuration during
 `RouteThrottlerServiceProvider::boot()`, before any request is dispatched.
@@ -1060,7 +1073,7 @@ The package validates all static package configuration during
   every static route override, including definitions that no current route
   references.
 - Dynamic `RoutesResolver` results cannot be validated at boot. They are
-  validated at request time through the same gate described in section 8.3.
+  validated at request time through the same gate described in section 13.3.
 - Invalid configuration throws `InvalidArgumentException` during boot, causing
   the application to fail fast. This also makes `php artisan config:cache` fail
   when the configuration is invalid.
@@ -1098,7 +1111,7 @@ For invalid configuration or class contracts, throw `InvalidArgumentException`
 with a message naming the offending config path or throttler. Do not silently
 substitute defaults for invalid explicit values.
 
-### 8.3 Request-time validation
+### 13.3 Request-time validation
 
 The following checks happen while handling a request:
 
@@ -1123,44 +1136,7 @@ An override entry returned by `RoutesResolver` that fails the validation gate is
 an invalid resolver result and also throws `UnexpectedValueException` naming the
 resolver.
 
-## 9. Laravel integration
-
-### 9.1 Service provider
-
-`RouteThrottlerServiceProvider` must:
-
-- merge `config/route-throttler.php` under `route-throttler`;
-- validate all static package configuration during `boot()` for every
-  environment, including console commands;
-- publish the config under the existing `route-throttler` and
-  `route-throttler-config` tags;
-- register the `route-throttler` middleware alias through the router;
-- register the middleware in Laravel's middleware priority list immediately
-  after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`, as
-  described in section 9.3;
-- resolve `Illuminate\Cache\RateLimiter` from the container when handling
-  requests;
-- dispatch `RequestThrottled` through Laravel's event dispatcher when a request
-  is rejected.
-
-Boot validation must run before any console-only publishing guard so it
-executes in both web and console contexts.
-
-The package does not need to bind the resolver and response contracts unless
-the application wants to use interface binding keys in config.
-
-### 9.2 Cache behavior
-
-The limiter uses Laravel's default cache store. For multi-server applications,
-the application must configure a shared cache store (for example Redis or the
-database cache) so all nodes enforce the same limits.
-
-Counters use `RateLimiter`'s cache operations. The middleware performs the
-standard check-then-hit sequence; cache increments are atomic, but a small
-race between concurrent requests may allow slight overshoot. This matches
-Laravel's built-in throttle behavior and is acceptable for the initial version.
-
-### 9.3 Middleware ordering and priority
+## 14. Middleware ordering and priority
 
 Laravel resolves middleware order from the route's middleware list unless the
 middleware appears in the application's priority list. Registering only the
@@ -1256,7 +1232,46 @@ use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
   must run after route resolution (normal Laravel route middleware behavior).
 - The middleware has no effect on console commands or queued jobs.
 
-### 9.4 Composer requirements
+## 15. Laravel integration
+
+The package integrates with Laravel through its service provider, cache store, middleware priority list, and Composer metadata.
+
+### 15.1 Service provider
+
+`RouteThrottlerServiceProvider` must:
+
+- merge `config/route-throttler.php` under `route-throttler`;
+- validate all static package configuration during `boot()` for every
+  environment, including console commands;
+- publish the config under the existing `route-throttler` and
+  `route-throttler-config` tags;
+- register the `route-throttler` middleware alias through the router;
+- register the middleware in Laravel's middleware priority list immediately
+  after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`, as
+  described in section 14;
+- resolve `Illuminate\Cache\RateLimiter` from the container when handling
+  requests;
+- dispatch `RequestThrottled` through Laravel's event dispatcher when a request
+  is rejected.
+
+Boot validation must run before any console-only publishing guard so it
+executes in both web and console contexts.
+
+The package does not need to bind the resolver and response contracts unless
+the application wants to use interface binding keys in config.
+
+### 15.2 Cache behavior
+
+The limiter uses Laravel's default cache store. For multi-server applications,
+the application must configure a shared cache store (for example Redis or the
+database cache) so all nodes enforce the same limits.
+
+Counters use `RateLimiter`'s cache operations. The middleware performs the
+standard check-then-hit sequence; cache increments are atomic, but a small
+race between concurrent requests may allow slight overshoot. This matches
+Laravel's built-in throttle behavior and is acceptable for the initial version.
+
+### 15.3 Composer requirements
 
 The implementation uses classes from:
 
@@ -1269,7 +1284,7 @@ The implementation uses classes from:
 - `symfony/http-foundation` — `Response` return type for custom responses.
 
 The Foundation HTTP kernel is used for priority registration when available but
-must not become a hard package dependency; the section 9.3 router fallback keeps
+must not become a hard package dependency; the section 14 router fallback keeps
 the package functional without it.
 
 `laravel/sanctum` is an optional integration and must never appear in the
@@ -1283,7 +1298,7 @@ Sanctum classes.
 Each dependency must support the same Laravel versions as the package
 (`^12.0 || ^13.0`, following the existing `composer.json` constraints).
 
-## 10. Proposed file layout
+## 16. Proposed file layout
 
 ```text
 config/
@@ -1332,7 +1347,7 @@ The existing `RouteThrottler` class and facade may remain, but they are not part
 of the v1 public API. The middleware, configuration file, contracts, and
 `RequestThrottled` event are the supported surface.
 
-## 11. Testing requirements
+## 17. Testing requirements
 
 Feature tests must cover at least:
 
@@ -1468,7 +1483,7 @@ Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
 Reset the rate limiter or use a fresh cache between tests to prevent leakage.
 
-## 12. Acceptance criteria
+## 18. Acceptance criteria
 
 The package is complete when:
 
@@ -1527,7 +1542,7 @@ The package is complete when:
 - the full test suite, static analysis, type coverage, and lint checks pass;
 - README and the bundled Boost skill document the final public API and usage.
 
-## 13. Future considerations
+## 19. Future considerations
 
 Potential follow-up features that must not change the v1 behavior:
 
