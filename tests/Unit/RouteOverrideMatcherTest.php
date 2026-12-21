@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+use P4scu41\RouteThrottler\Support\RouteOverrideMatcher;
+
+function routeOverrideMatcher(): RouteOverrideMatcher
+{
+    return new RouteOverrideMatcher;
+}
+
+it('accepts every documented static route override key form', function (string $key) {
+    routeOverrideMatcher()->validateKey($key);
+
+    expect(true)->toBeTrue();
+})->with([
+    'route name' => 'admin.users.index',
+    'route name with hyphen and underscore' => 'admin_user.show-item',
+    'route name with digits' => 'api.v2.users',
+    'method and uri' => 'POST_users',
+    'method and parameterized uri' => 'POST_users/{user}',
+    'method and nested uri' => 'GET_parent/test2',
+    'uri only' => 'users',
+    'uri with parameter' => 'users/{user}',
+    'uri with optional parameter' => 'users/{user?}',
+    'uri with group prefix' => 'parent/test2',
+    'uri with literal punctuation' => 'api/v1.0/health-check_~status',
+    'domain qualified route name' => 'example.com:admin.users.index',
+    'domain qualified method and uri' => 'example.com:POST_users',
+    'domain qualified uri' => 'sub.example.com:users/{user}',
+    'domain qualified localhost' => 'localhost:users',
+    'bracketed ipv6 domain qualified' => '[::1]:users',
+    'bracketed ipv6 route name' => '[2001:db8::1]:api.users.show',
+    'syntax only unregistered route and host' => 'other-host.example:never.registered/{item}',
+]);
+
+it('rejects malformed static route override keys', function (string $key) {
+    expect(fn () => routeOverrideMatcher()->validateKey($key))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'empty key' => '',
+    'whitespace only' => ' ',
+    'internal whitespace' => 'admin users',
+    'trailing whitespace' => 'users ',
+    'leading whitespace' => ' users',
+    'trailing newline' => "users\n",
+    'leading slash' => '/users',
+    'trailing slash' => 'users/',
+    'empty uri segment' => 'users//{user}',
+    'empty route name dot segment' => 'admin..users',
+    'leading dot route name' => '.admin',
+    'trailing dot route name' => 'admin.',
+    'bare dot route name' => '.',
+    'invalid route name character' => 'admin@users',
+    'invalid method token character' => 'P@ST_users',
+    'invalid uri segment character' => 'users/$id',
+    'invalid uri percent encoding' => 'users/%20',
+    'invalid parameter name start' => 'users/{1user}',
+    'invalid parameter name hyphen' => 'users/{user-name}',
+    'empty parameter placeholder' => 'users/{}',
+    'unclosed parameter placeholder' => 'users/{user',
+    'colon in uri route component' => 'example.com:users:edit',
+    'empty host' => ':users',
+    'empty route component after host' => 'example.com:',
+    'empty route component after ipv6 host' => '[::1]:',
+    'host with underscore' => 'example_com:users',
+    'host with empty label' => 'example..com:users',
+    'host with leading hyphen label' => '-example.com:users',
+    'host with trailing hyphen label' => 'example-.com:users',
+    'host with trailing dot' => 'example.com.:users',
+    'host with bracket characters' => 'exa[mple.com:users',
+    'ipv6 host without brackets' => '::1:users',
+    'ipv6 host missing closing bracket' => '[::1:users',
+    'ipv6 host without colon to route' => '[::1]',
+    'empty ipv6 host' => '[]:users',
+    'invalid bracketed ipv6 host' => '[not-ipv6]:users',
+    'ipv4 in brackets is not ipv6' => '[127.0.0.1]:users',
+]);
+
+it('accepts a non-empty list of override arrays', function (array $overrideList) {
+    routeOverrideMatcher()->validateOverrideList($overrideList);
+
+    expect(true)->toBeTrue();
+})->with([
+    'single entry' => [[['max_attempts' => 1]]],
+    'multiple entries' => [[['max_attempts' => 1], ['key' => 'user']]],
+    'empty entry inherits values' => [[[]]],
+]);
+
+it('rejects invalid route override list structures', function (mixed $value) {
+    expect(fn () => routeOverrideMatcher()->validateOverrideList($value))
+        ->toThrow(InvalidArgumentException::class);
+})->with([
+    'empty list' => [[]],
+    'single entry not wrapped in list' => [['max_attempts' => 1]],
+    'scalar' => ['bad'],
+    'null' => [null],
+    'list with scalar' => [['bad']],
+    'list with null' => [[null]],
+    'list with mixed entries' => [[['max_attempts' => 1], 'bad']],
+]);
+
+it('validates every key and list in a static routes map', function () {
+    $matcher = new RouteOverrideMatcher;
+
+    $matcher->validateRoutesMap([
+        'admin.users.index' => [['max_attempts' => 1]],
+        'example.com:POST_users/{user}' => [['max_attempts' => 2], ['window_seconds' => 30]],
+        '[::1]:users' => [[]],
+    ]);
+
+    expect(fn () => $matcher->validateRoutesMap([
+        'valid' => [['max_attempts' => 1]],
+        'invalid key' => [['max_attempts' => 1]],
+    ]))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $matcher->validateRoutesMap([
+            'valid' => [],
+        ]))->toThrow(InvalidArgumentException::class);
+});

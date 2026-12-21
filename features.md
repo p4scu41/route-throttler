@@ -1,10 +1,24 @@
 # Route Throttler — Features
 
-This document extracts the core features described in `spec.md`, ordered for sequential implementation. Each feature lists its current implementation status (`Pending`, `InProgress`, or `Done`), requirements, testing requirements, and acceptance criteria. All features are `Pending` because the package implementation is still scaffold-only.
+This document extracts the core features described in `spec.md`, ordered for sequential implementation. Each feature lists its current implementation status (`Pending`, `InProgress`, or `Done`), requirements, testing requirements, and acceptance criteria. PR 1 features are `Done`; features in later PRs remain `Pending` until implemented.
 
 ## Implementation order and dependency notes
 
 Features are ordered so each feature builds only on behavior delivered by earlier features. End-to-end test cases that exercise a combination of features are listed with the feature where the full path becomes available; complete 110-case coverage is tracked in Feature 32.
+
+## PR and release grouping
+
+Features are grouped into sequential pull requests. Each PR is a self-contained release unit: it depends only on earlier PRs, includes the tests and documentation updates for the behavior it adds, leaves the package in a releasable state, and passes the repository quality checks. Feature numbers and relative order remain unchanged; each PR is a contiguous slice of the implementation order. PR 7 completes the full 110-case coverage and final documentation/release artifacts.
+
+| PR / release unit | Features | Release outcome | Depends on |
+|---|---|---|---|
+| PR 1 — Configuration and Validation Foundation | 1–8 | Package metadata, public contracts and value types, config publishing/merge, shared validation gate, static route override key validation, middleware alias/parameter validation, definition resolution, and boot validation. | — |
+| PR 2 — Base Throttling Runtime and Middleware Priority | 9–13 | Working IP-based base throttling with normalized host bucket keys, check-then-hit request lifecycle, cache store behavior, and middleware priority registration. | PR 1 |
+| PR 3 — Identity Strategies and Limit Extensions | 14–18 | Built-in user and optional Sanctum key strategies, unlimited entries, custom key/max-attempts/window resolvers, and window TTL semantics. | PR 2 |
+| PR 4 — Route Overrides and Routes Resolver | 19–22 | Static route override matching/precedence, replacement/inheritance/effective order, stable override buckets and cache key encoding, and dynamic `RoutesResolver`. | PR 3 |
+| PR 5 — Multi-Limit Selection, Validation, and Default HTTP Contract | 23–26 | First-exceeded blocking selection, longest-lockout `Retry-After`, integrated request-time validation, allowed headers/upstream preservation, and default blocked response/headers. | PR 4 |
+| PR 6 — Custom Responses, Events, and Idempotence | 27–29 | Custom `RateLimitResponse` context/header merging, queue-safe `RequestThrottled` events, and idempotent duplicate throttler processing. | PR 5 |
+| PR 7 — Integration, Documentation, and Quality Gates | 30–32 | Final service-provider integration checks, complete README/Boost skill documentation, full 110-case test suite, and all quality gates. | PR 6 |
 
 ## Clarifications applied
 
@@ -17,9 +31,15 @@ Features are ordered so each feature builds only on behavior delivered by earlie
 - **Idempotence:** processed throttler names are recorded on the request for the rest of that request only.
 - **Scope boundaries (non-goals):** v1 does not include wildcard or pattern-based route keys (including domain patterns), closure-based resolver configuration, weighted limits, quotas, billing-style counters, a database driver, a dashboard, or Artisan commands. Immediate dynamic-window changes that rewrite an existing bucket's TTL and multiple named throttlers in one middleware invocation are also out of scope.
 
-## Feature 1: Composer Metadata and Public API Surface
+## PR 1 — Configuration and Validation Foundation
 
-- **Status:** Pending
+- **Features:** 1–8
+- **Release outcome:** The package exposes its public contracts/value types, publishable configuration, validators, middleware alias/parameter validation, definition resolution, and boot-time static configuration validation. Runtime rate-limit enforcement begins in PR 2.
+- **Depends on:** Nothing; this is the foundational release unit.
+
+### Feature 1: Composer Metadata and Public API Surface
+
+- **Status:** Done
 - **Description:** Composer metadata explicitly declares runtime dependencies, keeps `laravel/sanctum` optional, and removes the `RouteThrottler` facade and alias from the public API.
 - **Requirements:**
   - Composer `require` explicitly declares `illuminate/cache`, `illuminate/contracts`, `illuminate/http`, `illuminate/routing`, `illuminate/support`, and `symfony/http-foundation`.
@@ -38,9 +58,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - `laravel/sanctum` is in `require-dev` and `suggest`, never in `require`.
   - The `RouteThrottler` facade alias is removed from Composer metadata and the facade is not part of the public API.
 
-## Feature 2: Public Contracts and Support Value Types
+### Feature 2: Public Contracts and Support Value Types
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The package defines the public contracts and readonly support value types used by configuration, resolvers, responses, and events.
 - **Requirements:**
   - Expose contracts `KeyResolver`, `MaxAttemptsResolver`, `WindowSecondsResolver`, `RoutesResolver`, and `RateLimitResponse` with the exact signatures in `spec.md` section 11: `KeyResolver::resolve(Request $request): string`, `MaxAttemptsResolver::resolve(Request $request): int|MaxAttempts`, `WindowSecondsResolver::resolve(Request $request): int`, `RoutesResolver::resolve(Request $request): array`, and `RateLimitResponse::toResponse(Request $request, RateLimitContext $context): Response`.
@@ -57,9 +77,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - All public contracts and readonly support types match the signatures and fields in `spec.md`.
   - The event payload is an independent, serializable snapshot safe for queued listeners.
 
-## Feature 3: Configuration File, Publishing, and Configuration Merge
+### Feature 3: Configuration File, Publishing, and Configuration Merge
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The package ships a publishable `config/route-throttler.php` file with shared `defaults` and example named `throttlers`, and merges application configuration using the specified partial-merge rules.
 - **Requirements:**
   - Ship `config/route-throttler.php` and merge it under the `route-throttler` key.
@@ -81,9 +101,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - An application `throttlers` array replaces the package `throttlers` array entirely.
   - Missing values fall back to package defaults before validation, and valid configuration works with `config:cache`.
 
-## Feature 4: Accepted Value Validation Gate and Normalization
+### Feature 4: Accepted Value Validation Gate and Normalization
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** One shared validation gate defines the accepted built-in and custom forms for `key`, `max_attempts`, `window_seconds`, `response`, and `routes`, including exact numeric string grammar and unlimited normalization.
 - **Requirements:**
   - Apply one validation gate to every effective value from `defaults`, throttler entries, static route override entries, and `RoutesResolver` results.
@@ -105,9 +125,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Numeric strings match `^[1-9][0-9]*$`, and `unlimited` normalization applies only to `max_attempts`.
   - `routes => null` is accepted on a base entry and rejected in `defaults` and route override entries.
 
-## Feature 5: Static Route Override Key Syntax and Structure Validation
+### Feature 5: Static Route Override Key Syntax and Structure Validation
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Static route override maps accept only the documented key forms and strict key grammar, plus a non-empty list of override entries per key. The key validator is consumed by boot and request-time validation gates.
 - **Requirements:**
   - Support static route override key forms: route name (for example `admin.users.index`), HTTP method + `_` + route URI (for example `POST_users`), route URI only (for example `users`), and domain-qualified forms prefixed with a valid host and a colon (for example `example.com:admin.users.index` or `example.com:POST_users`).
@@ -131,9 +151,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - The validator accepts syntax-valid keys for unregistered routes and other hosts without route/host lookup.
   - `routes => null` is accepted on a base entry and rejected in `defaults` and route override entries.
 
-## Feature 6: Middleware Alias and Invocation Parameter Validation
+### Feature 6: Middleware Alias and Invocation Parameter Validation
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The package registers a `route-throttler` middleware alias that resolves and validates the named throttler parameter before delegating to the request pipeline delivered in Feature 11.
 - **Requirements:**
   - Register the alias `route-throttler` for `P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests`.
@@ -153,9 +173,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Throttler names are required, case-sensitive, match `^[A-Za-z0-9_-]+$`, and are resolved with direct array access.
   - Invalid middleware parameters fail before the route handler runs.
 
-## Feature 7: Named Throttler Definition Resolution and Defaults Inheritance
+### Feature 7: Named Throttler Definition Resolution and Defaults Inheritance
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Named throttlers may be one definition entry or a list of entries that a request must all pass. Each base entry inherits `defaults`, and the resolved definitions are handed to the request lifecycle.
 - **Requirements:**
   - A named throttler is one definition entry or a list of definition entries that a request must all pass.
@@ -174,9 +194,9 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - An empty throttler array resolves as a single entry inheriting `defaults`.
   - Every base entry carries its effective values and stable positional identity into the request lifecycle.
 
-## Feature 8: Boot-Time Static Configuration Validation
+### Feature 8: Boot-Time Static Configuration Validation
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Every static configuration value is validated during application boot for all environments before any request is dispatched, including unused throttlers and static overrides, failing fast with `InvalidArgumentException`.
 - **Requirements:**
   - Validate during `RouteThrottlerServiceProvider::boot()`, in every environment including console commands, before any console-only publishing guard.
@@ -201,7 +221,13 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Invalid static configuration, invalid static route override keys, and class contracts fail loudly with `InvalidArgumentException` naming the offending config path or throttler.
   - Class-string resolvers are contract-checked by reflection, abstract/non-instantiable classes fail boot validation, and container binding keys are verified at boot without calling request-time methods.
 
-## Feature 9: Built-in IP Key Strategy
+## PR 2 — Base Throttling Runtime and Middleware Priority
+
+- **Features:** 9–13
+- **Release outcome:** Routes using `route-throttler:{name}` enforce base limits through Laravel's `RateLimiter` using normalized-host buckets, with middleware priority registration and Laravel cache semantics.
+- **Depends on:** PR 1.
+
+### Feature 9: Built-in IP Key Strategy
 
 - **Status:** Pending
 - **Description:** The built-in `key = ip` strategy derives bucket identity from `$request->ip()`.
@@ -216,7 +242,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
 - **Acceptance criteria:**
   - `key = ip` resolves the identifier from `$request->ip()` and treats authenticated and guest requests from the same IP as the same identity.
 
-## Feature 10: Request Host Normalization and Base Bucket Key Construction
+### Feature 10: Request Host Normalization and Base Bucket Key Construction
 
 - **Status:** Pending
 - **Description:** Base bucket keys use normalized request hosts, stable base indices, key strategy values, resolved identifiers, and an unambiguous hash input, without leaking raw identities.
@@ -238,7 +264,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Base bucket keys include the named throttler, stable bucket index, normalized host, key strategy, and identifier, and hash an unambiguous serialization without raw identities.
   - Base buckets never include route identity.
 
-## Feature 11: Core Middleware Request Lifecycle and Check-Then-Hit Enforcement
+### Feature 11: Core Middleware Request Lifecycle and Check-Then-Hit Enforcement
 
 - **Status:** Pending
 - **Description:** For base throttler entries, the middleware resolves effective entries, checks all active limits before incrementing any counter, increments all active limits on success before running downstream, and rejects exceeded requests without consuming attempts.
@@ -266,7 +292,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - A named throttler's base entries define one shared budget per identity across every route and group on the same request host that applies the throttler without a matching route override.
   - Different hosts, throttler names, and bucket indices use independent buckets and base buckets never include route identity.
 
-## Feature 12: Cache Store Behavior and Failure Propagation
+### Feature 12: Cache Store Behavior and Failure Propagation
 
 - **Status:** Pending
 - **Description:** The limiter uses Laravel's default cache store through `RateLimiter` check-then-hit operations, with accepted concurrent overshoot and unchanged propagation of cache failures.
@@ -283,7 +309,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - The limiter uses Laravel's default cache store and `RateLimiter` check-then-hit operations with no database tables or migrations.
   - Cache read and write failures propagate unchanged; the package does not fail open or convert them into throttling responses.
 
-## Feature 13: Middleware Priority Registration and Application Placement
+### Feature 13: Middleware Priority Registration and Application Placement
 
 - **Status:** Pending
 - **Description:** The service provider inserts the middleware into Laravel's middleware priority list immediately after `AuthenticatesRequests` by default, with idempotent registration, router fallback, and preservation of application-defined placement.
@@ -312,7 +338,13 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Registration is idempotent, the router fallback registers the middleware when the Foundation HTTP kernel is unavailable, and routes without the alias remain unthrottled.
   - Priority ordering applies only to non-global, route-attached middleware and has no effect on console commands or queued jobs.
 
-## Feature 14: Built-in User Key Strategy
+## PR 3 — Identity Strategies and Limit Extensions
+
+- **Features:** 14–18
+- **Release outcome:** Limits support authenticated-user and opt-in Sanctum token identities, unlimited entries, custom resolver contracts for key/max-attempts/window values, and documented window TTL behavior.
+- **Depends on:** PR 2.
+
+### Feature 14: Built-in User Key Strategy
 
 - **Status:** Pending
 - **Description:** The built-in `key = user` strategy uses the authenticated user's identifier and falls back to the client IP for guests.
@@ -330,7 +362,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - `key = user` isolates authenticated users by identifier and falls back to the IP for guests.
   - Under the default middleware priority, `key = user` sees the authenticated user even when the throttler is listed before `auth`.
 
-## Feature 15: Optional Sanctum Access-Token Key Strategy
+### Feature 15: Optional Sanctum Access-Token Key Strategy
 
 - **Status:** Pending
 - **Description:** The built-in `key = sanctum` strategy identifies persisted Sanctum access tokens, authenticated users without persisted tokens, and guest IPs through a prefixed fallback chain, while keeping `laravel/sanctum` optional.
@@ -354,7 +386,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - `laravel/sanctum` is optional and required only when a definition uses `key = sanctum`; applications without it boot normally otherwise.
   - Under the default middleware priority, `key = sanctum` sees the authenticated request even when listed before `auth:sanctum`.
 
-## Feature 16: Max Attempts, Numeric Strings, and Unlimited Entries
+### Feature 16: Max Attempts, Numeric Strings, and Unlimited Entries
 
 - **Status:** Pending
 - **Description:** `max_attempts` accepts positive integers, positive integer strings, `MaxAttempts::Unlimited` or its normalized `unlimited` string, or `MaxAttemptsResolver`. Unlimited entries are excluded from all rate-limit processing.
@@ -374,7 +406,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - `max_attempts` accepts `MaxAttempts::Unlimited` or the normalized `unlimited` string and rejects invalid numeric string forms.
   - Unlimited entries are excluded from all rate-limit processing and do not contribute buckets, counters, headers, or events (later header/event features preserve this exclusion).
 
-## Feature 17: Custom Resolver Contracts and Container Resolution
+### Feature 17: Custom Resolver Contracts and Container Resolution
 
 - **Status:** Pending
 - **Description:** `key`, `max_attempts`, and `window_seconds` accept contract implementations resolved from Laravel's container, with per-request memoization and request-time return-value validation.
@@ -398,7 +430,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Custom resolver classes are resolved from the container and memoized per request.
   - Invalid resolver results throw `UnexpectedValueException` naming the resolver, while thrown exceptions propagate unchanged.
 
-## Feature 18: Window Duration and TTL Semantics
+### Feature 18: Window Duration and TTL Semantics
 
 - **Status:** Pending
 - **Description:** `window_seconds` controls the bucket decay window and may be an integer, positive integer string, or `WindowSecondsResolver`. Existing buckets retain their original TTL when a dynamic resolver changes its value.
@@ -417,7 +449,13 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - A changed `WindowSecondsResolver` window does not rewrite an existing bucket's TTL; the new window applies after that bucket expires.
   - Window expiry and resets match the configured or resolved duration.
 
-## Feature 19: Route Override Matching and Precedence
+## PR 4 — Route Overrides and Routes Resolver
+
+- **Features:** 19–22
+- **Release outcome:** Throttlers support static route override maps with documented precedence and inheritance, route-specific override buckets with stable indices, and dynamic `RoutesResolver` overrides.
+- **Depends on:** PR 3.
+
+### Feature 19: Route Override Matching and Precedence
 
 - **Status:** Pending
 - **Description:** A throttler's static `routes` map selects the single most specific matching override key using domain-qualified-first matching precedence, group-prefixed route URIs, and exact normalized host matching.
@@ -440,7 +478,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Exact normalized host matching applies, including bracketed IPv6 hosts, and no match falls back to the base definition.
   - Only the first matching key is selected.
 
-## Feature 20: Route Override Replacement, Inheritance, and Effective Order
+### Feature 20: Route Override Replacement, Inheritance, and Effective Order
 
 - **Status:** Pending
 - **Description:** A matched route override list replaces its base entry in place and every override entry inherits unspecified values from its parent base entry. Explicit nulls count as defined values, and effective order governs ties and bucket indices.
@@ -465,7 +503,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Matched route overrides replace their base entry and inherit unspecified values from the parent entry, including both override unlimited values and explicit null clearing.
   - Effective order matches the documented in-place base-plus-override ordering.
 
-## Feature 21: Stable Bucket Indices, Route-Override Bucket Scope, and Cache Key Encoding
+### Feature 21: Stable Bucket Indices, Route-Override Bucket Scope, and Cache Key Encoding
 
 - **Status:** Pending
 - **Description:** Bucket indices remain stable across unrelated configuration changes, matched route overrides use route-specific buckets, and bucket keys hash an unambiguous serialization without leaking raw identities.
@@ -493,7 +531,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Route-override buckets additionally use route identity and do not consume base shared budgets.
   - Base buckets never include route identity, and raw IP addresses or user identifiers are not leaked into cache keys.
 
-## Feature 22: Routes Resolver Extension
+### Feature 22: Routes Resolver Extension
 
 - **Status:** Pending
 - **Description:** A base entry's `routes` value may be a class or container binding implementing `RoutesResolver`, which returns the override entries for the current request instead of a static map.
@@ -516,7 +554,13 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - `routes` supports a static map and a `RoutesResolver`, and accepts `null` on a base entry.
   - `RoutesResolver` output is validated at request time before any bucket is used, and invalid output throws `UnexpectedValueException` naming the resolver.
 
-## Feature 23: Multi-Limit Blocking Entry and Retry-After Selection
+## PR 5 — Multi-Limit Selection, Validation, and Default HTTP Contract
+
+- **Features:** 23–26
+- **Release outcome:** Multi-entry throttlers select the first exceeded blocking entry and longest `Retry-After`, request-time validation is integrated end to end, and allowed/blocked responses expose the default Laravel-compatible headers and status behavior.
+- **Depends on:** PR 4.
+
+### Feature 23: Multi-Limit Blocking Entry and Retry-After Selection
 
 - **Status:** Pending
 - **Description:** When multiple active limits are exceeded, the throttling flow selects the first exceeded entry in effective order as the blocking entry and calculates `Retry-After` from the longest remaining lockout across all exceeded entries.
@@ -535,7 +579,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - The selected retry-after value is the maximum of `1` and `availableIn` across all exceeded entries.
   - No counter increments occur on rejection.
 
-## Feature 24: Request-Time Validation Integration
+### Feature 24: Request-Time Validation Integration
 
 - **Status:** Pending
 - **Description:** Request-time validation combines the middleware parameter checks, route override matching, dynamic resolver return validation, route resolver output validation, and Sanctum availability checks implemented by earlier features.
@@ -556,7 +600,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Invalid middleware parameters fail before the route handler runs with `InvalidArgumentException`, and invalid resolver output throws `UnexpectedValueException` naming the resolver before buckets change.
   - Exceptions thrown by resolvers, custom responses, or event listeners propagate unchanged.
 
-## Feature 25: Allowed Request Rate-Limit Headers and Upstream Preservation
+### Feature 25: Allowed Request Rate-Limit Headers and Upstream Preservation
 
 - **Status:** Pending
 - **Description:** Allowed responses are returned unchanged with package rate-limit headers, except that a complete stricter upstream rate-limit header set is preserved.
@@ -578,7 +622,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Upstream stricter headers are preserved only under the documented complete-header conditions.
   - Multi-entry and all-unlimited success header behavior follows the documented selection rules.
 
-## Feature 26: Blocked Request Default Response and Headers
+### Feature 26: Blocked Request Default Response and Headers
 
 - **Status:** Pending
 - **Description:** By default, rejected requests throw Laravel's `ThrottleRequestsException` with standard `429 Too Many Attempts` behavior and rate-limit headers, with no custom error envelope.
@@ -599,7 +643,13 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Blocked requests contain `X-RateLimit-Limit`, `X-RateLimit-Remaining: 0`, `Retry-After`, and `X-RateLimit-Reset` with blocking-entry values and longest-lockout `Retry-After`.
   - The default `429` response uses Laravel's standard behavior with no custom error envelope.
 
-## Feature 27: Custom Blocked Responses and RateLimitContext
+## PR 6 — Custom Responses, Events, and Idempotence
+
+- **Features:** 27–29
+- **Release outcome:** Applications can customize blocked responses with `RateLimitResponse`/`RateLimitContext`, observe rejections through queue-safe `RequestThrottled` events, and safely apply the same named throttler more than once per request.
+- **Depends on:** PR 5.
+
+### Feature 27: Custom Blocked Responses and RateLimitContext
 
 - **Status:** Pending
 - **Description:** A limit entry's `response` may resolve to a class implementing `RateLimitResponse`, which renders the blocked response using a readonly `RateLimitContext` describing the blocking entry.
@@ -622,7 +672,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - Custom responses receive a populated `RateLimitContext` and control the final response body and status, while standard headers follow documented merge rules.
   - The selected blocking entry supplies the custom response, and an explicit `response => null` selects the default exception.
 
-## Feature 28: RequestThrottled Event and Queue-Safe Contexts
+### Feature 28: RequestThrottled Event and Queue-Safe Contexts
 
 - **Status:** Pending
 - **Description:** Every rejected request dispatches a `RequestThrottled` event exactly once with scalar readonly `RequestContext` and `RateLimitContext` payloads, before rendering or throwing the rejection response.
@@ -647,7 +697,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - The event payload is an independent, serializable snapshot and never retains the live HTTP request, making it safe for queued listeners.
   - The event's client IP follows Laravel's trusted-proxy configuration, and documentation states listeners own retention and redaction.
 
-## Feature 29: Idempotent Duplicate Throttler Processing
+### Feature 29: Idempotent Duplicate Throttler Processing
 
 - **Status:** Pending
 - **Description:** Applying the same named throttler more than once to one request processes it once, consumes at most one attempt per active entry, and can dispatch at most one event.
@@ -663,7 +713,13 @@ Features are ordered so each feature builds only on behavior delivered by earlie
 - **Acceptance criteria:**
   - Applying the same named throttler twice to one request is idempotent and consumes at most one attempt per active entry with at most one event.
 
-## Feature 30: Service Provider Wiring
+## PR 7 — Integration, Documentation, and Quality Gates
+
+- **Features:** 30–32
+- **Release outcome:** The service provider integration is verified as a whole, README and the bundled Boost skill document the complete public API, and the full Pest/Orchestra Testbench suite plus lint, static analysis, and type-coverage gates pass.
+- **Depends on:** PR 6.
+
+### Feature 30: Service Provider Wiring
 
 - **Status:** Pending
 - **Description:** `RouteThrottlerServiceProvider` wires configuration merge and publishing, boot validation, middleware alias and priority registration, container-resolved `RateLimiter`, and event dispatch through Laravel's integration points.
@@ -684,7 +740,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - The service provider wires config, validation, publishing, alias registration, priority registration, limiter resolution, and event dispatch as specified.
   - Boot validation executes in both web and console contexts before any console-only publishing guard.
 
-## Feature 31: README and Boost Skill Documentation
+### Feature 31: README and Boost Skill Documentation
 
 - **Status:** Pending
 - **Description:** README and the bundled Boost skill document the final public API, behavior, examples, and event privacy responsibilities, delivered in the same release as the implementation.
@@ -701,7 +757,7 @@ Features are ordered so each feature builds only on behavior delivered by earlie
   - README and the bundled Boost skill document the final public API in the same release as config, provider, middleware, contracts, and event.
   - Event IP trusted-proxy behavior and listener retention/redaction responsibility are documented.
 
-## Feature 32: Pest and Orchestra Testbench Test Suite and Quality Gates
+### Feature 32: Pest and Orchestra Testbench Test Suite and Quality Gates
 
 - **Status:** Pending
 - **Description:** The package is covered by a Pest and Orchestra Testbench test suite using a controllable clock and cache isolation, following the proposed test layout, with full lint, static analysis, and type coverage checks passing.

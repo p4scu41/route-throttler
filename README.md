@@ -1,32 +1,226 @@
-<div align="center">
-</div>
+# Route Throttler
 
-<p align="center">
-</p>
+Laravel package for named route throttling with shared defaults, contract-based extension points, route overrides, and strict configuration validation.
 
+This first release unit provides the configuration and validation foundation: Composer metadata, public contracts and value objects, publishable configuration, the shared validation gate, static route override syntax validation, middleware alias and parameter validation, named throttler definition resolution, and boot-time static configuration validation. Request-time rate-limit enforcement is delivered in the next release unit.
 
 ## Installation
 
-You can install the package via Composer:
+Install the package with Composer:
 
 ```bash
+composer require p4scu41/route-throttler
 ```
 
-You may publish all of the package's resources at once:
+Laravel discovers `P4scu41\RouteThrottler\RouteThrottlerServiceProvider` automatically. The package requires PHP 8.3 or newer and supports Laravel 12 and 13.
+
+`laravel/sanctum` is optional. Install it only when you configure the `sanctum` key strategy:
 
 ```bash
+composer require laravel/sanctum
 ```
 
-Or, you may publish each resource individually:
+The package never requires Sanctum. A static configuration that uses `key = sanctum` fails boot validation when `Laravel\Sanctum\Sanctum` is not installed; applications that do not use the strategy boot normally without it.
 
-### Publishing the Configuration File
+## Configuration
+
+Publish the configuration file with either publish tag:
 
 ```bash
+php artisan vendor:publish --tag=route-throttler-config
 ```
 
-## Usage
+```bash
+php artisan vendor:publish --tag=route-throttler
+```
 
-<!-- Add a basic usage example here. -->
+The package merges `config/route-throttler.php` under the `route-throttler` key. Application `defaults` are merged key by key with the package defaults, so a partial published file inherits every missing default. If the application defines `throttlers`, its array replaces the package example throttlers entirely. If the application omits `throttlers`, the package examples (`login`, `registration`, `health`, `api`, and `admin`) remain available.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use P4scu41\RouteThrottler\Support\MaxAttempts;
+
+return [
+    'defaults' => [
+        'key' => env('ROUTE_THROTTLER_KEY', 'ip'),
+        'max_attempts' => env('ROUTE_THROTTLER_MAX_ATTEMPTS', 60),
+        'window_seconds' => env('ROUTE_THROTTLER_WINDOW_SECONDS', 60),
+        'response' => null,
+    ],
+
+    'throttlers' => [
+        'login' => [
+            'max_attempts' => 3,
+        ],
+        'registration' => [
+            'max_attempts' => 5,
+            'window_seconds' => 120,
+        ],
+        'health' => [
+            'max_attempts' => MaxAttempts::Unlimited,
+        ],
+        'admin' => [
+            'key' => 'user',
+            'max_attempts' => 100,
+            'window_seconds' => 60,
+            'routes' => [
+                'admin.users.index' => [
+                    [
+                        'max_attempts' => 120,
+                    ],
+                ],
+                'POST_users' => [
+                    [
+                        'max_attempts' => 3,
+                        'window_seconds' => 60,
+                    ],
+                ],
+            ],
+        ],
+    ],
+];
+```
+
+### Accepted configuration values
+
+A definition entry accepts `key`, `max_attempts`, `window_seconds`, `response`, and, on base entries only, `routes`.
+
+| Option | Accepted values |
+|--------|-----------------|
+| `key` | `ip`, `user`, `sanctum`, or a class-string/container binding implementing `P4scu41\RouteThrottler\Contracts\KeyResolver` |
+| `max_attempts` | integer `>= 1`, `MaxAttempts::Unlimited`, the exact string `unlimited`, a positive integer string, or a class-string/container binding implementing `P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver` |
+| `window_seconds` | integer `>= 1`, a positive integer string, or a class-string/container binding implementing `P4scu41\RouteThrottler\Contracts\WindowSecondsResolver` |
+| `response` | `null` or a class-string/container binding implementing `P4scu41\RouteThrottler\Contracts\RateLimitResponse` |
+| `routes` | `null` on a base entry, a static route override map, or a class-string/container binding implementing `P4scu41\RouteThrottler\Contracts\RoutesResolver` |
+
+A positive integer string must match `^[1-9][0-9]*$`. Decimal, signed, whitespace-padded, leading-zero, and exponent forms are rejected. The exact string `unlimited` is normalized to `MaxAttempts::Unlimited` for environment variables, and unlimited is valid only for `max_attempts`.
+
+`defaults` accepts `key`, `max_attempts`, `window_seconds`, and `response`; `routes` is invalid in `defaults` even when its value is `null`. Route override entries do not accept their own `routes` key, even when its value is `null`. An empty array for a named throttler is a single entry that inherits `defaults`.
+
+A named throttler is either one definition entry or a list of entries that a request must all pass. Each base entry inherits missing values from `defaults` and resolves to a stable 1-based position in declared order.
+
+### Route override keys
+
+Static `routes` maps accept these key forms:
+
+- route name, such as `admin.users.index`;
+- HTTP method, underscore, and route URI, such as `POST_users` or `POST_users/{user}`;
+- route URI only, such as `users` or `users/{user}`;
+- any of the above prefixed by a normalized request host and a colon, such as `example.com:admin.users.index` or `[::1]:users`.
+
+Route names may contain only ASCII letters, digits, underscores, hyphens, and dots. URIs use route path segments and Laravel parameter placeholders such as `{user}` and `{user?}`. Methods use uppercase HTTP method tokens. Domain-qualified keys require a syntactically valid host, with IPv6 hosts in bracketed form and the first colon separating the host from the route component. Whitespace and empty components are invalid.
+
+Validation is syntax-only: keys for unregistered routes or other hosts are accepted and ignored. Each override value must be a non-empty list of arrays.
+
+### Boot validation and `config:cache`
+
+The service provider validates all static configuration during `boot()` in every environment, including console commands, before any console-only publishing guard. Validation covers `defaults`, every named throttler, every base entry, and every static route override, including unused definitions. Invalid configuration throws `InvalidArgumentException` with the offending config path or throttler, so the application fails fast and `php artisan config:cache` fails for invalid configuration.
+
+Class-string values are contract-checked with reflection and are never instantiated during boot. Abstract and other non-instantiable classes are invalid. Explicit container bindings are resolved at boot to verify the bound object implements the required contract, without calling request-time methods. Static configuration never relies on closures and works with `php artisan config:cache`.
+
+## Middleware
+
+The service provider registers the middleware alias `route-throttler` for `P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests` and registers it through the router.
+
+```php
+use Illuminate\Support\Facades\Route;
+
+Route::get('/registration', RegistrationController::class)
+    ->middleware('route-throttler:registration');
+```
+
+```php
+Route::name('admin.')
+    ->resource('users', UserController::class)
+    ->middleware('route-throttler:admin');
+```
+
+The throttler name is required, must exist in `throttlers`, and must match `^[A-Za-z0-9_-]+$`. Names are case-sensitive and are looked up with direct array access, never config dot notation. The throttler name is the only supported positional parameter; extra parameters throw `InvalidArgumentException`. Missing, unknown, or invalid middleware parameters fail with `InvalidArgumentException` before the route handler runs. Referencing the middleware by class is not part of the public API.
+
+## Public API
+
+The package's public surface is the middleware, configuration file, contracts, support value objects, and the `RequestThrottled` event. There is no facade.
+
+### Contracts
+
+```php
+namespace P4scu41\RouteThrottler\Contracts;
+
+use Illuminate\Http\Request;
+use P4scu41\RouteThrottler\Support\MaxAttempts;
+use P4scu41\RouteThrottler\Support\RateLimitContext;
+use Symfony\Component\HttpFoundation\Response;
+
+interface KeyResolver
+{
+    public function resolve(Request $request): string;
+}
+
+interface MaxAttemptsResolver
+{
+    public function resolve(Request $request): int|MaxAttempts;
+}
+
+interface WindowSecondsResolver
+{
+    public function resolve(Request $request): int;
+}
+
+interface RoutesResolver
+{
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function resolve(Request $request): array;
+}
+
+interface RateLimitResponse
+{
+    public function toResponse(Request $request, RateLimitContext $context): Response;
+}
+```
+
+Resolver and response values are configured by class-string or container binding key and are resolved through Laravel's service container. Closures are not accepted as configuration values.
+
+### Support value types
+
+- `P4scu41\RouteThrottler\Support\MaxAttempts` is a backed string enum with `MaxAttempts::Unlimited = 'unlimited'`.
+- `P4scu41\RouteThrottler\Support\RateLimitContext` is a final readonly class with public `string $throttler`, `int $maxAttempts`, `int $remaining`, `int $retryAfter`, and `int $resetAt` properties.
+- `P4scu41\RouteThrottler\Support\RequestContext` is a final readonly class with public `string $method`, `string $path`, `?string $routeName`, `?string $routeUri`, `string $domain`, and `?string $ip` properties.
+
+### Event
+
+`P4scu41\RouteThrottler\Events\RequestThrottled` is a final readonly event with public `RequestContext $requestContext` and `RateLimitContext $context` properties.
+
+```php
+use P4scu41\RouteThrottler\Events\RequestThrottled;
+
+final class RecordThrottledRequest
+{
+    public function handle(RequestThrottled $event): void
+    {
+        logger()->warning('Request throttled', [
+            'throttler' => $event->context->throttler,
+            'retry_after' => $event->context->retryAfter,
+            'route' => $event->requestContext->routeName,
+            'path' => $event->requestContext->path,
+        ]);
+    }
+}
+```
+
+The event is a queue-safe scalar snapshot; it never contains the live HTTP request, route object, uploaded files, session data, models, closures, or response. The event IP is personal data and is not redacted or hashed by the package. Applications that queue or retain the event own their retention and redaction policy.
+
+## Testing
+
+Run the full validation suite:
+
+```bash
+composer test
+```
 
 ## Changelog
 
@@ -34,6 +228,7 @@ Please see [CHANGELOG](CHANGELOG.md) for more information on what has changed re
 
 ## Contributing
 
+Contributions are welcome. Please run `composer test` before opening a pull request.
 
 ## Security Vulnerabilities
 
@@ -46,3 +241,4 @@ Please review [our security policy](.github/SECURITY.md) on how to report securi
 
 ## License
 
+The MIT License (MIT). Please see [License File](LICENSE.md) for more information.

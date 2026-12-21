@@ -1,0 +1,181 @@
+<?php
+
+declare(strict_types=1);
+
+namespace P4scu41\RouteThrottler\Support;
+
+use InvalidArgumentException;
+
+final class RouteOverrideMatcher
+{
+    private const string ROUTE_NAME_PATTERN = '/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\z/';
+
+    private const string HOST_LABEL_PATTERN = '/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\z/';
+
+    private const string URI_LITERAL_SEGMENT_PATTERN = '/^[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\z/';
+
+    private const string URI_PARAMETER_SEGMENT_PATTERN = '/^\{[A-Za-z_][A-Za-z0-9_]*\??\}\z/';
+
+    /**
+     * Validate a static route override map's keys and list structure.
+     *
+     * @param  array<mixed>  $routes
+     */
+    public function validateRoutesMap(array $routes, string $path = 'routes'): void
+    {
+        foreach ($routes as $key => $overrideList) {
+            $keyString = (string) $key;
+
+            $this->validateKey($keyString, "{$path}.{$keyString}");
+            $this->validateOverrideList($overrideList, "{$path}.{$keyString}");
+        }
+    }
+
+    /**
+     * Validate a route override key against the strict documented syntax.
+     *
+     * Validation is syntax-only and does not check registered routes or hosts.
+     */
+    public function validateKey(string $key, string $path = 'route key'): void
+    {
+        if ($key === '') {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: key must not be empty.");
+        }
+
+        if (preg_match('/\s/', $key) === 1) {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: whitespace is not allowed.");
+        }
+
+        [$host, $component] = $this->splitDomainQualifiedKey($key, $path);
+
+        if ($host !== null) {
+            $this->validateHost($host, $path);
+        }
+
+        $this->validateRouteComponent($component, $path);
+    }
+
+    /**
+     * Validate a static route override value.
+     */
+    public function validateOverrideList(mixed $overrideList, string $path = 'route override'): void
+    {
+        if (! is_array($overrideList) || ! array_is_list($overrideList)) {
+            throw new InvalidArgumentException("Invalid route override at {$path}: value must be a non-empty list of arrays.");
+        }
+
+        if ($overrideList === []) {
+            throw new InvalidArgumentException("Invalid route override at {$path}: value must be a non-empty list of arrays.");
+        }
+
+        foreach ($overrideList as $index => $entry) {
+            if (! is_array($entry)) {
+                throw new InvalidArgumentException("Invalid route override at {$path}.{$index}: each override entry must be an array.");
+            }
+        }
+    }
+
+    /**
+     * @return array{0: string|null, 1: string}
+     */
+    private function splitDomainQualifiedKey(string $key, string $path): array
+    {
+        if (str_starts_with($key, '[')) {
+            $closingBracket = strpos($key, ']');
+
+            if ($closingBracket === false) {
+                throw new InvalidArgumentException("Invalid route override key at {$path}: IPv6 hosts must be bracketed.");
+            }
+
+            $host = substr($key, 0, $closingBracket + 1);
+
+            if (($key[$closingBracket + 1] ?? null) !== ':') {
+                throw new InvalidArgumentException("Invalid route override key at {$path}: domain-qualified keys must use the host:route form.");
+            }
+
+            return [$host, substr($key, $closingBracket + 2)];
+        }
+
+        $separator = strpos($key, ':');
+
+        if ($separator === false) {
+            return [null, $key];
+        }
+
+        $host = substr($key, 0, $separator);
+        $component = substr($key, $separator + 1);
+
+        if ($host === '') {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: host must not be empty.");
+        }
+
+        return [$host, $component];
+    }
+
+    private function validateHost(string $host, string $path): void
+    {
+        if (str_starts_with($host, '[')) {
+            $ipv6 = substr($host, 1, -1);
+
+            if (filter_var($ipv6, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) === false) {
+                throw new InvalidArgumentException("Invalid route override key at {$path}: host must be a valid bracketed IPv6 address.");
+            }
+
+            return;
+        }
+
+        if ($host === '' || str_contains($host, '[') || str_contains($host, ']') || str_ends_with($host, '.')) {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: host is not valid.");
+        }
+
+        if (strlen($host) > 253) {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: host is not valid.");
+        }
+
+        foreach (explode('.', $host) as $label) {
+            if (preg_match(self::HOST_LABEL_PATTERN, $label) !== 1) {
+                throw new InvalidArgumentException("Invalid route override key at {$path}: host is not valid.");
+            }
+        }
+    }
+
+    private function validateRouteComponent(string $component, string $path): void
+    {
+        if ($component === '') {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: route component must not be empty.");
+        }
+
+        if (preg_match(self::ROUTE_NAME_PATTERN, $component) === 1) {
+            return;
+        }
+
+        $this->validateUri($component, $path);
+    }
+
+    private function validateUri(string $uri, string $path): void
+    {
+        if (str_starts_with($uri, '/') || str_ends_with($uri, '/')) {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: URI components must not be empty.");
+        }
+
+        if (str_contains($uri, '//')) {
+            throw new InvalidArgumentException("Invalid route override key at {$path}: URI components must not be empty.");
+        }
+
+        foreach (explode('/', $uri) as $segment) {
+            if ($segment === '') {
+                throw new InvalidArgumentException("Invalid route override key at {$path}: URI components must not be empty.");
+            }
+
+            if (preg_match(self::URI_LITERAL_SEGMENT_PATTERN, $segment) === 1) {
+                continue;
+            }
+
+            if (preg_match(self::URI_PARAMETER_SEGMENT_PATTERN, $segment) === 1) {
+                continue;
+            }
+
+            throw new InvalidArgumentException("Invalid route override key at {$path}: URI contains an invalid segment.");
+        }
+    }
+}
