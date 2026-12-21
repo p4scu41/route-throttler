@@ -303,6 +303,14 @@ the same key validation at request time and invalid keys throw
 hosts and keys that do not match a registered route are accepted and ignored
 when they do not match a request.
 
+The key grammar is strict: route names may contain only ASCII letters, digits,
+underscores, hyphens, and dots; URIs may contain route path segments and Laravel
+parameter placeholders such as `{user}`; methods must be uppercase HTTP method
+tokens; whitespace and empty components are invalid. In a domain-qualified key,
+the first colon separates the host from the route component; IPv6 literals must
+be bracketed. These syntax checks do not verify that a route or host is
+registered by the application.
+
 The URI is Laravel's matched route URI (for example `users/{user}`), without a
 leading slash. It includes any route group prefix: a route registered with
 `Route::prefix('parent')` has URI `parent/test2`, so its override key is
@@ -609,6 +617,8 @@ For each request passing through the middleware:
    - if `routes` is an array, find the most specific matching route key using
      the precedence in section 6.3, including domain-qualified keys;
    - if `routes` is a `RoutesResolver`, resolve the override entries;
+   - validate the complete resolver result, including every key and override
+     entry, before checking or changing any bucket;
    - if a non-empty override list is returned, use it instead of the base entry;
    - otherwise use the base entry.
 4. Merge each override entry with its parent base entry, excluding `routes`.
@@ -635,6 +645,9 @@ For each request passing through the middleware:
    - calculate `$retryAfter` as the maximum of `1` and the `availableIn` values
      across all exceeded entries;
    - build a `RateLimitContext` and a `RequestContext` for the selected entry;
+     the rate-limit context describes that blocking entry only;
+   - validate the complete dynamic override result before any entry is checked
+     or any bucket is changed;
    - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
    - if the selected entry has a custom `RateLimitResponse`, render it and
      merge the headers from section 10.2 into that response, then return it;
@@ -699,9 +712,8 @@ X-RateLimit-Reset: 1765552800
 - `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` come
   from the blocking entry, which is the first exceeded entry in effective
   order.
-- `X-RateLimit-Reset` is the Unix timestamp corresponding to that longest
-  remaining lockout for an allowed response. On a rejected response it comes
-  from the blocking entry.
+- `X-RateLimit-Reset` is the Unix timestamp corresponding to that entry's
+  reset time.
 
 When multiple limits are exceeded, `Retry-After` must reflect the longest
 remaining lockout across all exceeded entries, independently of the blocking
@@ -968,6 +980,12 @@ final readonly class RateLimitContext
     ) {}
 }
 ```
+
+For a rejected request with multiple exceeded entries, this context describes
+the blocking entry only: the first exceeded entry in effective order. Its
+`retryAfter` and `resetAt` describe that entry; the response `Retry-After`
+header may be longer because it reflects the longest lockout across all
+exceeded entries.
 
 - `throttler` is the name passed to the middleware.
 - `maxAttempts` is the effective limit of the entry that blocked the request.
@@ -1394,8 +1412,11 @@ database cache) so all nodes enforce the same limits.
 
 Counters use `RateLimiter`'s cache operations. The middleware performs the
 standard check-then-hit sequence; cache increments are atomic, but a small
-race between concurrent requests may allow slight overshoot. This matches
-Laravel's built-in throttle behavior and is acceptable for the initial version.
+race between concurrent requests may allow slight overshoot. Concurrent
+requests can briefly exceed a configured limit; this limitation is accepted for
+the initial version. Cache read and write failures propagate unchanged to
+Laravel's exception handler; the package does not fail open or convert them
+into throttling responses.
 
 ### 15.3 Composer requirements
 
