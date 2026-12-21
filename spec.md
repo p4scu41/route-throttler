@@ -112,8 +112,9 @@ Rules:
 - The throttler name is required.
 - The name must exist in the `throttlers` configuration.
 - The name must match `^[A-Za-z0-9_-]+$`. It is case-sensitive and is looked up
-  with direct array access, never with config dot notation. Names that are empty
-  or contain any other character are invalid at boot.
+  with direct array access, never with config dot notation. Configured names
+  outside this pattern are invalid at boot; invalid middleware parameters throw
+  `InvalidArgumentException` before the route handler runs.
 - The throttler name is the only supported positional parameter; additional
   parameters must throw `InvalidArgumentException`.
 - Applying the same named throttler more than once to one request is idempotent:
@@ -276,7 +277,10 @@ Bucket indices are stable: a base entry uses its position in the throttler
 list, and its override entries use that position plus a zero-based sub-index
 (for example `1`, `1.0`, `1.1`). Each effective limit entry has its own bucket
 index. The effective order is the base list in declared order, with each matched
-override list replacing its base entry in place. Section 8 defines the shared
+override list replacing its base entry in place. Each override entry
+independently inherits unspecified values, including `response`, from its
+parent base entry. An explicit `response => null` clears the inherited custom
+response and selects Laravel's default exception behavior. Section 8 defines the shared
 base scope, route-override scope, bucket index, effective order, and cache key.
 
 ### 6.3 Route overrides
@@ -289,6 +293,15 @@ A `routes` map can be keyed by:
 - **domain-qualified key** — any of the above prefixed with the normalized
   request host and a colon, for example `example.com:admin.users.index` or
   `example.com:POST_users`.
+
+Static route override keys must use one of these forms and contain a non-empty
+route name or URI component. Domain-qualified keys must contain a syntactically
+valid host, with IPv6 hosts in bracketed form. Invalid static keys fail boot
+validation with `InvalidArgumentException`. Dynamic `RoutesResolver` output uses
+the same key validation at request time and invalid keys throw
+`UnexpectedValueException`. Validation is syntax-only: valid keys for other
+hosts and keys that do not match a registered route are accepted and ignored
+when they do not match a request.
 
 The URI is Laravel's matched route URI (for example `users/{user}`), without a
 leading slash. It includes any route group prefix: a route registered with
@@ -618,9 +631,9 @@ For each request passing through the middleware:
 9. If any active limit is exceeded:
    - do **not** increment any counter;
    - calculate `availableIn` for every exceeded entry;
-   - select the blocking entry with the greatest `availableIn` (the one that
-     becomes available last); ties use the first entry in effective order;
-   - calculate `$retryAfter = max(1, $availableIn)` for the selected entry;
+   - select the first exceeded entry in effective order as the blocking entry;
+   - calculate `$retryAfter` as the maximum of `1` and the `availableIn` values
+     across all exceeded entries;
    - build a `RateLimitContext` and a `RequestContext` for the selected entry;
    - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
    - if the selected entry has a custom `RateLimitResponse`, render it and
@@ -681,17 +694,19 @@ Retry-After: 42
 X-RateLimit-Reset: 1765552800
 ```
 
-- The header values come from the blocking entry that will become available
-  last (the entry with the greatest `availableIn`). Ties use the first entry in
-  effective order, as defined in section 8.2.
-- `Retry-After` is the whole number of seconds until that bucket resets, with a
-  minimum of `1`.
-- `X-RateLimit-Reset` is the Unix timestamp at which that bucket becomes
-  available again.
+- `Retry-After` is the whole number of seconds until the longest remaining
+  lockout across all exceeded entries, with a minimum of `1`.
+- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` come
+  from the blocking entry, which is the first exceeded entry in effective
+  order.
+- `X-RateLimit-Reset` is the Unix timestamp corresponding to that longest
+  remaining lockout for an allowed response. On a rejected response it comes
+  from the blocking entry.
 
 When multiple limits are exceeded, `Retry-After` must reflect the longest
-remaining lockout across all exceeded entries. Using the first blocking entry
-could advertise a shorter delay, causing the client to retry while another
+remaining lockout across all exceeded entries, independently of the blocking
+entry. Using only the blocking entry's delay could advertise a shorter delay,
+causing the client to retry while another
 bucket is still blocked and immediately receive another `429`.
 
 When the selected blocking entry has a custom `RateLimitResponse`, its response
@@ -1078,9 +1093,8 @@ readonly objects, so the event can be serialized safely by queued listeners.
   path.
 - It is not dispatched for allowed requests.
 - When multiple limit entries are exceeded, one event is dispatched with the
-  context of the blocking entry selected in section 9: the entry with the
-  greatest `availableIn` (the one that becomes available last). Ties use the
-  first entry in the effective order defined in section 8.2.
+  context of the blocking entry selected in section 9: the first exceeded
+  entry in effective order.
 - The event is dispatched through Laravel's event dispatcher, so it works with
   `Event::fake()` and listener discovery.
 
@@ -1154,6 +1168,8 @@ The package validates all static package configuration during
 - Validation covers `defaults`, every named throttler, every base entry, and
   every static route override, including definitions that no current route
   references.
+- Every configured throttler name must match `^[A-Za-z0-9_-]+$`, including
+  names that no route currently references.
 - Dynamic `RoutesResolver` results cannot be validated at boot. They are
   validated at request time through the same gate described in section 13.3.
 - Invalid configuration throws `InvalidArgumentException` during boot, causing
@@ -1206,20 +1222,21 @@ Invalid configuration includes:
 - a resolved object that does not implement the required contract.
 
 For invalid configuration or class contracts, throw `InvalidArgumentException`
-with a message naming the offending config path or throttler. Because throttler
-names may contain dots, error messages and lookups must use direct array access
-rather than dot notation. Do not silently substitute defaults for invalid
-explicit values.
+with a message naming the offending config path or throttler. Do not silently
+substitute defaults for invalid explicit values.
 
 ### 13.3 Request-time validation
 
 The following checks happen while handling a request:
 
 - the throttler name must be present and defined;
+- the middleware throttler name must match `^[A-Za-z0-9_-]+$`;
 - extra middleware parameters are rejected;
 - a throttler name already processed for this request is skipped;
 - route overrides and custom `RoutesResolver` results are matched and merged,
   including domain-qualified keys;
+- invalid middleware throttler names fail with `InvalidArgumentException`
+  before the route handler runs;
 - a `sanctum` key resolves a non-empty identifier through its fallback chain;
 - every `RoutesResolver` override entry passes through the same validation gate
   as a static route override, including unknown keys, the prohibition on
@@ -1519,7 +1536,7 @@ Feature tests must cover at least:
 48. The event is dispatched when a custom `RateLimitResponse` handles the
     rejection.
 49. Multiple exceeded limit entries dispatch one event with the context of the
-    blocking entry that becomes available last.
+    first exceeded entry in effective order.
 50. `RequestThrottled` can be serialized and unserialized without containing the
     live HTTP request object.
 51. `max_attempts = MaxAttempts::Unlimited` never rejects, adds no rate-limit
@@ -1606,8 +1623,8 @@ Feature tests must cover at least:
 95. A partially published config containing only `defaults` inherits every
     missing default, while an application `throttlers` array replaces the
     package `throttlers` array.
-96. A throttler name containing dots is resolved with direct array access and is
-    not interpreted as nested config.
+96. Configured and middleware throttler names containing dots, colons, or commas
+    are rejected at boot or request time respectively.
 97. A route override URI includes the route group prefix, such as
     `parent/test2`.
 98. A domain-qualified route override key applies only on its host and is
@@ -1633,8 +1650,8 @@ Feature tests must cover at least:
      bucket for the same identity on the same host.
 109. A domain-qualified override key does not apply on a different host, where
      the matching domain-agnostic key is used instead.
-110. A throttler name containing a colon or comma is rejected at boot because it
-     cannot be selected through the middleware alias.
+110. Configured throttler names outside `^[A-Za-z0-9_-]+$` fail boot validation;
+     invalid middleware parameters fail before the route handler runs.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository.
 Use a controllable clock (for example `$this->travel()`) for window-expiry tests.
@@ -1652,9 +1669,8 @@ The package is complete when:
   throttler before `auth`;
 - application-defined priority placement is preserved and registration is
   idempotent;
-- throttler names are required, may be any non-empty string without a colon or
-  comma (dots are allowed), are case-sensitive, and are resolved with direct
-  array access;
+- throttler names are required, match `^[A-Za-z0-9_-]+$`, are case-sensitive,
+  and are resolved with direct array access;
 - each named throttler can be one entry or a list of entries that must all pass;
 - `defaults` are inherited by throttler entries and route overrides, and a
   partially published `defaults` array is deep-merged with the package defaults;
