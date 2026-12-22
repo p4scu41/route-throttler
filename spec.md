@@ -246,7 +246,7 @@ A `routes` map can be keyed by:
 
 Static route override keys must use one of these forms and contain a non-empty route name or URI component. Domain-qualified keys must contain a syntactically valid host, with IPv6 hosts in bracketed form. Invalid static keys fail boot validation with `InvalidArgumentException`. Dynamic `RoutesResolver` output uses the same key validation at request time and invalid keys throw `UnexpectedValueException`. Validation is syntax-only: valid keys for other hosts and keys that do not match a registered route are accepted and ignored when they do not match a request.
 
-The key grammar is strict: route names may contain only ASCII letters, digits, underscores, hyphens, and dots; URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid. In a domain-qualified key, the first colon separates the host from the route component; IPv6 literals must be bracketed. These syntax checks do not verify that a route or host is registered by the application.
+The key grammar is strict: route names may contain only ASCII letters, digits, underscores, hyphens, and dots; URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid. The root route URI `/` and method-qualified root routes are valid route components; the root method prefix uses uppercase ASCII letters, digits, and hyphens, so `GET_/`, `MKCOL_/`, and `M-SEARCH_/` are accepted while lowercase methods and punctuation are rejected. Single-segment URI components without `/` or `{` use the stricter literal form: ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots allowed only between non-empty runs and no `@`; therefore `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. URIs containing `/` or `{` use the broader segment form: segments may contain ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`, and may embed Laravel parameter placeholders such as `{user}` and `{user?}`, for example `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. In a domain-qualified key, the first colon separates the host from the route component; IPv6 literals must be bracketed. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 literals; two keys that normalize to the same key are invalid because they identify the same override. These syntax checks do not verify that a route or host is registered by the application.
 
 The URI is Laravel's matched route URI (for example `users/{user}`), without a leading slash. It includes any route group prefix: a route registered with `Route::prefix('parent')` has URI `parent/test2`, so its override key is `parent/test2`, not `test2`. The HTTP method is uppercase.
 
@@ -957,7 +957,7 @@ For `routes`:
 
 ### 13.2 Boot-time static configuration validation
 
-The package validates all static package configuration during `RouteThrottlerServiceProvider::boot()`, before any request is dispatched.
+The package validates all static package configuration during `RouteThrottlerServiceProvider::boot()`, before any request is dispatched. Because Laravel boots package providers before application providers, resolver and response container bindings must be registered before boot validation, normally in a service provider's `register()` method; a binding first created in an application provider's `boot()` is not available and fails boot validation as unresolved.
 
 - Validation covers `defaults`, every named throttler, every base entry, and every static route override, including definitions that no current route references.
 - Every configured throttler name must match `^[A-Za-z0-9_-]+$`, including names that no route currently references.
@@ -1095,7 +1095,7 @@ The package integrates with Laravel through its service provider, cache store, m
 - resolve `Illuminate\Cache\RateLimiter` from the container when handling requests;
 - dispatch `RequestThrottled` through Laravel's event dispatcher when a request is rejected.
 
-Boot validation must run before any console-only publishing guard so it executes in both web and console contexts.
+Boot validation must run before any console-only publishing guard so it executes in both web and console contexts. Application container bindings used for resolver or response keys must be registered during the `register()` phase (or otherwise before boot validation), because package providers boot before application providers.
 
 The package does not need to bind the resolver and response contracts unless the application wants to use interface binding keys in config.
 
@@ -1271,8 +1271,8 @@ Feature tests must cover at least:
 94. An exception thrown by a resolver, a custom response, or an event listener propagates unchanged instead of being wrapped or swallowed.
 95. A partially published config containing only `defaults` inherits every missing default, while an application `throttlers` array replaces the package `throttlers` array.
 96. Configured and middleware throttler names containing dots, colons, or commas are rejected at boot or request time respectively.
-97. A route override URI includes the route group prefix, such as `parent/test2`.
-98. A domain-qualified route override key applies only on its host and is preferred over the matching domain-agnostic key.
+97. A route override URI includes the route group prefix, such as `parent/test2`; root and method-qualified root URIs such as `/`, `GET_/`, `MKCOL_/`, and `M-SEARCH_/`, and embedded-placeholder URIs such as `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}` are accepted static keys, while single-segment forms such as `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected.
+98. A domain-qualified route override key applies only on its host and is preferred over the matching domain-agnostic key; mixed-case host keys are normalized to lowercase during validation, and keys that collide after normalization are rejected at boot.
 99. A partial upstream set of rate-limit headers, or a non-numeric or negative `X-RateLimit-Remaining`, is not treated as stricter; the package sets its own headers.
 100. Multi-entry success headers use the entry with the lowest remaining value. 101. Equal remaining values in multi-entry success headers use the first entry in effective order.
 102. An all-unlimited throttler adds no rate-limit headers, dispatches no event, and leaves an existing upstream rate-limit header untouched.
@@ -1298,7 +1298,7 @@ The package is complete when:
 - each named throttler can be one entry or a list of entries that must all pass;
 - `defaults` are inherited by throttler entries and route overrides, and a partially published `defaults` array is deep-merged with the package defaults;
 - an application `throttlers` array replaces the package `throttlers` array entirely;
-- route overrides are selected by domain-qualified route name, `METHOD_uri`, or URI, or by the domain-agnostic forms, with the documented precedence;
+- route overrides are selected by domain-qualified route name, `METHOD_uri`, or URI, or by the domain-agnostic forms, with the documented precedence; domain-qualified hosts are normalized to lowercase during validation and keys that collide after normalization are rejected;
 - route override URIs include route group prefixes, such as `parent/test2`;
 - `routes` supports a static map and a `RoutesResolver`, and accepts `null` on a base entry; `routes` in `defaults` or in an override entry is invalid even when null;
 - route overrides use stable bucket indices, so changing one override list does not renumber unrelated base-entry buckets;
@@ -1324,7 +1324,7 @@ The package is complete when:
 - the event's client IP follows Laravel's trusted-proxy configuration, and the package documents that listeners own retention and redaction;
 - class-string resolvers are contract-checked by reflection, abstract or non-instantiable classes fail boot validation, and container binding keys are verified at boot without calling request-time methods;
 - exceptions thrown by resolvers, custom responses, or event listeners propagate unchanged;
-- all static package configuration, including unused throttlers and static route overrides, is validated during application boot before any request is dispatched, and dynamic `RoutesResolver` output is validated at request time before any bucket is used;
+- all static package configuration, including unused throttlers and static route overrides, is validated during application boot before any request is dispatched, and dynamic `RoutesResolver` output is validated at request time before any bucket is used; container bindings used by static configuration must be registered before boot validation (in the `register()` phase);
 - invalid configuration and invalid resolver results fail loudly with the specified exceptions;
 - the package `require` section declares the Illuminate components and `symfony/http-foundation` explicitly; `laravel/sanctum` is in `require-dev` and `suggest`, never in `require`;
 - the `RouteThrottler` facade alias is removed from Composer metadata and the facade is not part of the public API;
