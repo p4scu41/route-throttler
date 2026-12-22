@@ -20,11 +20,20 @@ it('accepts every documented static route override key form', function (string $
     'method and uri' => 'POST_users',
     'method and parameterized uri' => 'POST_users/{user}',
     'method and nested uri' => 'GET_parent/test2',
+    'root route uri' => '/',
+    'method qualified root route uri' => 'GET_/',
+    'method qualified root route with hyphenated method' => 'M-SEARCH_/',
+    'method qualified root route with digits' => 'M2_/',
     'uri only' => 'users',
     'uri with parameter' => 'users/{user}',
     'uri with optional parameter' => 'users/{user?}',
     'uri with group prefix' => 'parent/test2',
     'uri with literal punctuation' => 'api/v1.0/health-check_~status',
+    'uri with leading dot segment' => '.well-known/openid-configuration',
+    'uri with embedded parameter suffix' => 'users/{user}.json',
+    'uri with multiple embedded parameters' => 'files/{name}.{ext}',
+    'uri with embedded parameter hyphen' => 'post-{id}',
+    'uri with parameter prefix' => '@{username}',
     'domain qualified route name' => 'example.com:admin.users.index',
     'domain qualified method and uri' => 'example.com:POST_users',
     'domain qualified uri' => 'sub.example.com:users/{user}',
@@ -59,10 +68,16 @@ it('rejects malformed static route override keys', function (string $key) {
     'empty uri segment' => 'users//{user}',
     'empty route name dot segment' => 'admin..users',
     'leading dot route name' => '.admin',
+    'leading dot single segment uri' => '.well-known',
     'trailing dot route name' => 'admin.',
+    'trailing dot single segment uri' => 'foo.',
+    'repeated dot single segment uri' => 'foo..bar',
     'bare dot route name' => '.',
     'invalid route name character' => 'admin@users',
+    'at-prefixed single segment uri' => '@me',
     'invalid method token character' => 'P@ST_users',
+    'invalid root method token punctuation' => 'M@_/',
+    'underscore root method token' => 'M_SEARCH_/',
     'invalid uri segment character' => 'users/$id',
     'invalid uri percent encoding' => 'users/%20',
     'invalid parameter name start' => 'users/{1user}',
@@ -130,5 +145,13 @@ it('validates every key and list in a static routes map', function () {
     ]))->toThrow(InvalidArgumentException::class)
         ->and(fn () => $matcher->validateRoutesMap([
             'valid' => [],
-        ]))->toThrow(InvalidArgumentException::class);
+        ]))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $matcher->validateRoutesMap([
+            'Example.COM:users' => [['max_attempts' => 1]],
+            'example.com:users' => [['max_attempts' => 2]],
+        ]))->toThrow(InvalidArgumentException::class, 'duplicate route override key')
+        ->and(fn () => $matcher->validateRoutesMap([
+            '[2001:DB8::1]:users' => [['max_attempts' => 1]],
+            '[2001:db8::1]:users' => [['max_attempts' => 2]],
+        ]))->toThrow(InvalidArgumentException::class, 'duplicate route override key');
 });

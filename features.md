@@ -134,7 +134,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Support static route override key forms: route name (for example `admin.users.index`), HTTP method + `_` + route URI (for example `POST_users`), route URI only (for example `users`), and domain-qualified forms prefixed with a valid host and a colon (for example `example.com:admin.users.index` or `example.com:POST_users`).
   - Static keys must contain a non-empty route name or URI component.
   - Route names may contain only ASCII letters, digits, underscores, hyphens, and dots.
-  - URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; the root route URI `/` and method-qualified root `GET_/` are valid, and segments may embed placeholders such as `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid.
+  - URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; the root route URI `/` and root method-qualified routes such as `GET_/`, `MKCOL_/`, and `M-SEARCH_/` are valid; root method prefixes use uppercase ASCII letters, digits, and hyphens; single-segment URI components without `/` or `{` use the stricter literal form (ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots only between non-empty runs and no `@`), so `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected; URIs containing `/` or `{` allow broader segments with `.`, `_`, `~`, `@`, `-`, and embedded placeholders such as `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`; whitespace and empty components are invalid.
   - Domain-qualified keys must contain a syntactically valid host; the first colon separates the host from the route component; IPv6 hosts must use bracketed form; hosts are normalized to lowercase during validation, and keys that collide after normalization are invalid.
   - Wildcard or pattern-based route keys are not supported in v1.
   - Validation is syntax-only: do not verify that a route or host is registered by the application; valid keys for other hosts or unregistered routes are accepted and ignored when they do not match a request.
@@ -146,7 +146,9 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Unit-test the route override key validator / `RouteOverrideMatcher` syntax layer for each accepted key form.
   - Verify invalid forms with whitespace, empty components, bad method tokens, invalid route names, or unbracketed IPv6 are rejected with `InvalidArgumentException`.
   - Verify root and embedded-placeholder route override keys are accepted and malformed variants are rejected.
-  - Verify domain-qualified hosts normalize to lowercase, domain-agnostic components keep their case, and normalized duplicate keys are rejected.
+  - Verify root method tokens containing uppercase letters, digits, and hyphens are accepted while lowercase or punctuation-bearing root methods are rejected.
+  - Verify single-segment URIs such as `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected while multi-segment and placeholder forms are accepted.
+  - Verify domain-qualified hosts normalize to lowercase, domain-agnostic components keep their case, and normalized duplicate keys are rejected by both the matcher and the validation gate.
   - Verify non-empty-list-of-arrays enforcement and rejection of `routes` in `defaults` and override entries even when null, while base-entry `routes => null` is accepted.
   - Verify syntax-only acceptance of keys for other hosts or unregistered routes; boot failure cases 58–59 and 104 and dynamic case 83 are asserted in Features 8 and 22.
 - **Acceptance criteria:**

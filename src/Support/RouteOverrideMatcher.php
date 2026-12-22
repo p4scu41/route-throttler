@@ -16,7 +16,7 @@ final class RouteOverrideMatcher
 
     private const string URI_EMBEDDED_SEGMENT_PATTERN = '/^(?:[A-Za-z0-9._~@-]+|\{[A-Za-z_][A-Za-z0-9_]*\??\})+\z/';
 
-    private const string URI_ROOT_PATTERN = '/^(?:[A-Z]+_)?\/\z/';
+    private const string URI_ROOT_PATTERN = '/^(?:[A-Z][A-Z0-9-]*_)?\/\z/';
 
     /**
      * Validate a static route override map's keys and list structure.
@@ -25,12 +25,40 @@ final class RouteOverrideMatcher
      */
     public function validateRoutesMap(array $routes, string $path = 'routes'): void
     {
-        foreach ($routes as $key => $overrideList) {
-            $keyString = (string) $key;
-
-            $this->validateKey($keyString, "{$path}.{$keyString}");
-            $this->validateOverrideList($overrideList, "{$path}.{$keyString}");
+        foreach ($this->normalizeRouteEntries($routes, $path) as $entry) {
+            $this->validateOverrideList($entry['value'], $entry['path']);
         }
+    }
+
+    /**
+     * Validate route keys, normalize domain hosts, and reject normalized collisions.
+     *
+     * @param  array<mixed>  $routes
+     * @return list<array{normalizedKey: string, path: string, value: mixed}>
+     */
+    public function normalizeRouteEntries(array $routes, string $path = 'routes'): array
+    {
+        $entries = [];
+        $normalizedKeys = [];
+
+        foreach ($routes as $key => $value) {
+            $keyString = (string) $key;
+            $keyPath = "{$path}.{$keyString}";
+            $normalizedKey = $this->normalizeKey($keyString, $keyPath);
+
+            if (array_key_exists($normalizedKey, $normalizedKeys)) {
+                throw new InvalidArgumentException("Invalid configuration at {$keyPath}: duplicate route override key [{$normalizedKey}] after host normalization.");
+            }
+
+            $normalizedKeys[$normalizedKey] = true;
+            $entries[] = [
+                'normalizedKey' => $normalizedKey,
+                'path' => $keyPath,
+                'value' => $value,
+            ];
+        }
+
+        return $entries;
     }
 
     /**

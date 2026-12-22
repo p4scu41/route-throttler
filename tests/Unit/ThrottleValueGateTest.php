@@ -224,6 +224,11 @@ it('rejects invalid static route override maps and nested routes keys', function
         ->toThrow(InvalidArgumentException::class);
 })->with([
     'invalid key' => [['users/[' => [['max_attempts' => 1]]]],
+    'at-prefixed single segment uri' => [['@me' => [['max_attempts' => 1]]]],
+    'leading dot single segment uri' => [['.well-known' => [['max_attempts' => 1]]]],
+    'repeated dot single segment uri' => [['foo..bar' => [['max_attempts' => 1]]]],
+    'trailing dot single segment uri' => [['foo.' => [['max_attempts' => 1]]]],
+    'invalid root method token punctuation' => [['M@_/' => [['max_attempts' => 1]]]],
     'empty override list' => [['users' => []]],
     'associative override list' => [['users' => ['max_attempts' => 1]]],
     'scalar override value' => [['users' => 'bad']],
@@ -297,17 +302,23 @@ it('accepts root and embedded-parameter route uris through static overrides', fu
         'routes' => [
             '/' => [['max_attempts' => 1]],
             'GET_/' => [['max_attempts' => 2]],
-            '.well-known/openid-configuration' => [['max_attempts' => 3]],
-            'users/{user}.json' => [['max_attempts' => 4]],
-            'files/{name}.{ext}' => [['max_attempts' => 5]],
-            'post-{id}' => [['max_attempts' => 6]],
-            '@{username}' => [['max_attempts' => 7]],
+            'MKCOL_/' => [['max_attempts' => 3]],
+            'M-SEARCH_/' => [['max_attempts' => 4]],
+            'M2_/' => [['max_attempts' => 5]],
+            '.well-known/openid-configuration' => [['max_attempts' => 6]],
+            'users/{user}.json' => [['max_attempts' => 7]],
+            'files/{name}.{ext}' => [['max_attempts' => 8]],
+            'post-{id}' => [['max_attempts' => 9]],
+            '@{username}' => [['max_attempts' => 10]],
         ],
     ], 'entry');
 
     expect(array_keys($normalized['routes']))->toBe([
         '/',
         'GET_/',
+        'MKCOL_/',
+        'M-SEARCH_/',
+        'M2_/',
         '.well-known/openid-configuration',
         'users/{user}.json',
         'files/{name}.{ext}',
