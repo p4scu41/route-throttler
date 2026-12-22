@@ -14,18 +14,11 @@ function runConfigCacheCommand(array $routeThrottlerConfig): array
     $bootstrapSource = "<?php\n\nrequire ".var_export($autoload, true).";\n\nreturn \\P4scu41\\RouteThrottler\\Tests\\Support\\TestApplication::boot(".var_export($routeThrottlerConfig, true).");\n";
     file_put_contents($directory.'/app.php', $bootstrapSource);
 
-    $cachePath = $directory.'/config.php';
-    $originalGetenv = getenv('APP_CONFIG_CACHE');
-    $originalEnv = $_ENV['APP_CONFIG_CACHE'] ?? null;
-    $originalServer = $_SERVER['APP_CONFIG_CACHE'] ?? null;
-
-    putenv("APP_CONFIG_CACHE={$cachePath}");
-    $_ENV['APP_CONFIG_CACHE'] = $cachePath;
-    $_SERVER['APP_CONFIG_CACHE'] = $cachePath;
-
     try {
         $app = TestApplication::boot([]);
         $app->useBootstrapPath($directory);
+        $cachePath = $app->getCachedConfigPath();
+        mkdir(dirname($cachePath), 0777, true);
 
         /** @var ConsoleKernel $kernel */
         $kernel = $app->make(ConsoleKernel::class);
@@ -43,28 +36,6 @@ function runConfigCacheCommand(array $routeThrottlerConfig): array
             'cached_config' => $cachedConfig,
         ];
     } finally {
-        if ($originalGetenv === false) {
-            putenv('APP_CONFIG_CACHE');
-        } else {
-            putenv("APP_CONFIG_CACHE={$originalGetenv}");
-        }
-
-        if ($originalEnv === null) {
-            unset($_ENV['APP_CONFIG_CACHE']);
-        } else {
-            $_ENV['APP_CONFIG_CACHE'] = $originalEnv;
-        }
-
-        if ($originalServer === null) {
-            unset($_SERVER['APP_CONFIG_CACHE']);
-        } else {
-            $_SERVER['APP_CONFIG_CACHE'] = $originalServer;
-        }
-
-        if (is_file($cachePath)) {
-            unlink($cachePath);
-        }
-
         if (is_file($directory.'/app.php')) {
             unlink($directory.'/app.php');
         }
@@ -112,18 +83,11 @@ it('fails config:cache when route-throttler configuration is invalid', function 
     $bootstrapSource = "<?php\n\nrequire ".var_export($autoload, true).";\n\nreturn \\P4scu41\\RouteThrottler\\Tests\\Support\\TestApplication::boot(['throttlers' => ['custom' => ['max_attempts' => 0]]]);\n";
     file_put_contents($directory.'/app.php', $bootstrapSource);
 
-    $cachePath = $directory.'/config.php';
-    $originalGetenv = getenv('APP_CONFIG_CACHE');
-    $originalEnv = $_ENV['APP_CONFIG_CACHE'] ?? null;
-    $originalServer = $_SERVER['APP_CONFIG_CACHE'] ?? null;
-
-    putenv("APP_CONFIG_CACHE={$cachePath}");
-    $_ENV['APP_CONFIG_CACHE'] = $cachePath;
-    $_SERVER['APP_CONFIG_CACHE'] = $cachePath;
-
     try {
         $app = TestApplication::boot([]);
         $app->useBootstrapPath($directory);
+        $cachePath = $app->getCachedConfigPath();
+        mkdir(dirname($cachePath), 0777, true);
 
         /** @var ConsoleKernel $kernel */
         $kernel = $app->make(ConsoleKernel::class);
@@ -132,28 +96,8 @@ it('fails config:cache when route-throttler configuration is invalid', function 
             ->toThrow(InvalidArgumentException::class, 'max_attempts')
             ->and(is_file($cachePath))->toBeFalse();
     } finally {
-        if ($originalGetenv === false) {
-            putenv('APP_CONFIG_CACHE');
-        } else {
-            putenv("APP_CONFIG_CACHE={$originalGetenv}");
-        }
-
-        if ($originalEnv === null) {
-            unset($_ENV['APP_CONFIG_CACHE']);
-        } else {
-            $_ENV['APP_CONFIG_CACHE'] = $originalEnv;
-        }
-
-        if ($originalServer === null) {
-            unset($_SERVER['APP_CONFIG_CACHE']);
-        } else {
-            $_SERVER['APP_CONFIG_CACHE'] = $originalServer;
-        }
-
-        foreach ([$cachePath, $directory.'/app.php'] as $file) {
-            if (is_file($file)) {
-                unlink($file);
-            }
+        if (is_file($directory.'/app.php')) {
+            unlink($directory.'/app.php');
         }
 
         $cacheDirectory = $directory.'/cache';
