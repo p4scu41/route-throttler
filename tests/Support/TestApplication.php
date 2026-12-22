@@ -32,15 +32,16 @@ final class TestApplication extends TestbenchApplication
      * @param  array<string, mixed>|null  $config
      * @param  array<string, mixed>  $instances
      * @param  array<string, Closure|string>  $bindings
+     * @param  list<class-string>  $providers
      */
-    public static function boot(?array $config = null, array $instances = [], array $bindings = []): FoundationApplication
+    public static function boot(?array $config = null, array $instances = [], array $bindings = [], array $providers = []): FoundationApplication
     {
         $originalContainer = Container::getInstance();
         $originalFacadeApplication = Facade::getFacadeApplication();
 
         $application = self::make(null, null, [
             'extra' => [
-                'providers' => [RouteThrottlerServiceProvider::class],
+                'providers' => [RouteThrottlerServiceProvider::class, ...$providers],
                 'dont-discover' => ['*'],
             ],
         ]);

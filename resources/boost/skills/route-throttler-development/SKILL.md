@@ -106,7 +106,7 @@ Throttler names are required, case-sensitive, and must match `^[A-Za-z0-9_-]+$`.
 
 ### 5. Configure route overrides and extension points
 
-Use static route override keys in one of these forms: route name (`admin.users.index`), method plus route URI (`POST_users`), route URI (`users/{user}`), or a domain-qualified host prefix (`example.com:admin.users.index` or `[::1]:users`). Key grammar is strict and syntax-only; do not use wildcard hosts or pattern keys.
+Use static route override keys in one of these forms: route name (`admin.users.index`), method plus route URI (`POST_users`, `POST_users/{user}`, or `GET_/`), route URI (`users/{user}` or `/`), or a domain-qualified host prefix (`example.com:admin.users.index` or `[::1]:users`). Root and embedded-placeholder URIs such as `/`, `GET_/`, `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}` are valid. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 hosts; keys that collide after normalization are invalid. Key grammar is strict and syntax-only; do not use wildcard hosts or pattern keys.
 
 Configure custom behavior by class-string or container binding key that implements one of the contracts:
 
@@ -124,7 +124,7 @@ Handle `P4scu41\RouteThrottler\Events\RequestThrottled` to record rejected reque
 
 ### 7. Validate the result
 
-Run the application boot or tests to confirm static configuration validates, and confirm `php artisan config:cache` succeeds. Invalid configuration, unresolved classes, wrong contracts, and non-instantiable resolver classes fail boot with `InvalidArgumentException` naming the offending path or throttler.
+Run the application boot or tests to confirm static configuration validates, and confirm `php artisan config:cache` succeeds. Invalid configuration, unresolved classes, wrong contracts, and non-instantiable resolver classes fail boot with `InvalidArgumentException` naming the offending path or throttler. Register any container bindings used by resolver or response keys during a service provider's `register()` phase; package providers boot before application providers, so a binding first created in an application provider's `boot()` is not available to boot validation and fails as unresolved.
 
 ## Rules, References, and Templates
 
@@ -146,4 +146,5 @@ Read before executing:
 - do not use dots, colons, commas, whitespace, or empty throttler names
 - do not use `routes` in `defaults` or in a route override entry, even with `null`
 - do not install or require Sanctum unless the application uses `key = sanctum`
+- do not register resolver or response container bindings only in an application provider's `boot()`: package boot validation runs before application providers boot, so register them during `register()`
 - do not document package internals here; keep the skill focused on adoption in Laravel apps

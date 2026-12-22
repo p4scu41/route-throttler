@@ -24,9 +24,10 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 - **Blocking entry:** always means the first exceeded entry in effective order. `RequestThrottled`, `RateLimitContext`, and the blocked response headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` describe that entry only; `Retry-After` is the maximum of `1` and the `availableIn` values across all exceeded entries.
 - **Effective order:** base entries in declared order, with each matched override list replacing its base entry in place, and override entries in their list order. Ties in both blocking and success header selection use the first entry in effective order.
-- **Route override key validation:** syntax-only. Valid keys for unregistered routes or other hosts are accepted at boot and ignored when they do not match the request.
+- **Route override key validation:** syntax-only. Valid keys for unregistered routes or other hosts are accepted at boot and ignored when they do not match the request. Domain-qualified hosts are normalized to lowercase during validation, and keys that collide after normalization are invalid.
 - **Validation timing:** static configuration is validated during boot, including unused throttlers and static route overrides. `RoutesResolver` output is validated at request time in full before any entry is checked or any bucket is changed.
 - **Exceptions:** exceptions thrown by resolvers, `toResponse()`, or event listeners propagate unchanged. Only invalid resolver return values and invalid `RoutesResolver` override entries become `UnexpectedValueException` naming the resolver; invalid static configuration and invalid class contracts become `InvalidArgumentException` at boot.
+- **Resolver binding phase:** container bindings used by static configuration must be registered before package boot validation, normally in a service provider's `register()` method; package providers boot before application providers, so bindings created only in an application provider's `boot()` are unavailable and fail boot validation as unresolved.
 - **Exact patterns:** throttler names match `^[A-Za-z0-9_-]+$`; positive integer strings for `max_attempts` and `window_seconds` match `^[1-9][0-9]*$`; the exact string `unlimited` is normalized only for `max_attempts`.
 - **Idempotence:** processed throttler names are recorded on the request for the rest of that request only.
 - **Scope boundaries (non-goals):** v1 does not include wildcard or pattern-based route keys (including domain patterns), closure-based resolver configuration, weighted limits, quotas, billing-style counters, a database driver, a dashboard, or Artisan commands. Immediate dynamic-window changes that rewrite an existing bucket's TTL and multiple named throttlers in one middleware invocation are also out of scope.
@@ -133,8 +134,8 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Support static route override key forms: route name (for example `admin.users.index`), HTTP method + `_` + route URI (for example `POST_users`), route URI only (for example `users`), and domain-qualified forms prefixed with a valid host and a colon (for example `example.com:admin.users.index` or `example.com:POST_users`).
   - Static keys must contain a non-empty route name or URI component.
   - Route names may contain only ASCII letters, digits, underscores, hyphens, and dots.
-  - URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid.
-  - Domain-qualified keys must contain a syntactically valid host; the first colon separates the host from the route component; IPv6 hosts must use bracketed form.
+  - URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; the root route URI `/` and method-qualified root `GET_/` are valid, and segments may embed placeholders such as `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid.
+  - Domain-qualified keys must contain a syntactically valid host; the first colon separates the host from the route component; IPv6 hosts must use bracketed form; hosts are normalized to lowercase during validation, and keys that collide after normalization are invalid.
   - Wildcard or pattern-based route keys are not supported in v1.
   - Validation is syntax-only: do not verify that a route or host is registered by the application; valid keys for other hosts or unregistered routes are accepted and ignored when they do not match a request.
   - Reject invalid static keys with `InvalidArgumentException`; boot-time execution of this rejection is wired in Feature 8 and request-time execution for `RoutesResolver` output is wired in Feature 22.
@@ -144,10 +145,13 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 - **Testing Requirements:**
   - Unit-test the route override key validator / `RouteOverrideMatcher` syntax layer for each accepted key form.
   - Verify invalid forms with whitespace, empty components, bad method tokens, invalid route names, or unbracketed IPv6 are rejected with `InvalidArgumentException`.
+  - Verify root and embedded-placeholder route override keys are accepted and malformed variants are rejected.
+  - Verify domain-qualified hosts normalize to lowercase, domain-agnostic components keep their case, and normalized duplicate keys are rejected.
   - Verify non-empty-list-of-arrays enforcement and rejection of `routes` in `defaults` and override entries even when null, while base-entry `routes => null` is accepted.
   - Verify syntax-only acceptance of keys for other hosts or unregistered routes; boot failure cases 58–59 and 104 and dynamic case 83 are asserted in Features 8 and 22.
 - **Acceptance criteria:**
-  - Static route override keys and entries pass the strict documented syntax and structure checks and invalid values are rejected with `InvalidArgumentException`.
+  - Static route override keys and entries pass the strict documented syntax and structure checks, including root and embedded-placeholder URIs, and invalid values are rejected with `InvalidArgumentException`.
+  - Domain-qualified static override hosts normalize to lowercase; collisions after normalization are rejected.
   - The validator accepts syntax-valid keys for unregistered routes and other hosts without route/host lookup.
   - `routes => null` is accepted on a base entry and rejected in `defaults` and route override entries.
 
@@ -209,17 +213,19 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Detection order for a string value: an explicit container binding wins and is resolved at boot to verify the bound object implements the required contract; otherwise an existing class name is reflected; otherwise the value is invalid.
   - Resolved container-binding objects are contract-checked at boot, including a class name explicitly bound to a different implementation, without calling the bound object's request-time methods.
   - Constructor dependencies of class-string resolvers resolve at request time, so a class with an unresolvable constructor may fail on first use.
+  - Container bindings used by static configuration must be registered before boot validation, normally in a service provider's `register()` method; a binding created only in an application provider's `boot()` is unavailable because package providers boot before application providers, and validation fails as for an unresolved binding.
   - Sanctum is checked with `class_exists(\Laravel\Sanctum\Sanctum::class)` only when at least one static definition resolves `key = sanctum`, including unused definitions; keep this availability check in a shared internal collaborator reused by Feature 15.
   - Invalid configuration includes: throttler definition neither an entry nor a list of entries; non-array `defaults` or `throttlers`; empty or invalid throttler name; unknown key inside `defaults`, throttler entry, or override entry; `routes` in `defaults` or override entry even when `null`; invalid `routes` value; invalid static route override key; static route override value not a non-empty list of arrays; unknown built-in `key` not resolvable as `KeyResolver`; static `key = sanctum` when Sanctum is unavailable; non-numeric or non-class `max_attempts` or `window_seconds`; numeric values below `1`; invalid numeric string forms; invalid `response` value (not `null` and not resolving to `RateLimitResponse`); `MaxAttempts::Unlimited` or the string `unlimited` on any option other than `max_attempts`; unresolvable class/binding; abstract or non-instantiable class; resolved object missing the required contract.
 - **Testing Requirements:**
   - Cover test cases 39, 58–63, 76–77, 96 (configured-name rejection), 104, 105, 106, and 110 (configured-name validation) from `spec.md` section 17.
   - Verify invalid configuration throws during boot without any request, including unused throttlers, invalid static route override keys/structures, and static route overrides.
+  - Verify a resolver binding registered in an application provider's `register()` phase is available to boot validation, while a binding created only in an application provider's `boot()` is not.
   - Verify invalid contracts, non-instantiable/abstract classes, and container-bound class-name overrides fail boot; boot validation does not call resolver `resolve()` or response `toResponse()`.
   - Verify valid configuration boots normally, under `config:cache`, invalid config makes `config:cache` fail, and static `key = sanctum` fails boot when Sanctum is unavailable while unused `sanctum` boots normally.
 - **Acceptance criteria:**
   - All static package configuration, including unused throttlers and static route overrides, is validated during application boot before any request is dispatched.
   - Invalid static configuration, invalid static route override keys, and class contracts fail loudly with `InvalidArgumentException` naming the offending config path or throttler.
-  - Class-string resolvers are contract-checked by reflection, abstract/non-instantiable classes fail boot validation, and container binding keys are verified at boot without calling request-time methods.
+  - Class-string resolvers are contract-checked by reflection, abstract/non-instantiable classes fail boot validation, and container binding keys are verified at boot without calling request-time methods; bindings must be registered in the `register()` phase to be available during package boot validation.
 
 ## PR 2 — Base Throttling Runtime and Middleware Priority
 

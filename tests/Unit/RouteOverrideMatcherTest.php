@@ -34,6 +34,16 @@ it('accepts every documented static route override key form', function (string $
     'syntax only unregistered route and host' => 'other-host.example:never.registered/{item}',
 ]);
 
+it('normalizes domain-qualified override keys to lowercase hosts', function (string $key, string $normalized) {
+    expect(routeOverrideMatcher()->normalizeKey($key))->toBe($normalized);
+})->with([
+    'mixed case host' => ['Example.COM:Admin.Users.Index', 'example.com:Admin.Users.Index'],
+    'uppercase host with method uri' => ['EXAMPLE.COM:GET_users/{user}', 'example.com:GET_users/{user}'],
+    'uppercase ipv6 host' => ['[2001:DB8::1]:GET_users', '[2001:db8::1]:GET_users'],
+    'domain agnostic route name keeps case' => ['Admin.Users.Index', 'Admin.Users.Index'],
+    'domain agnostic uri keeps case' => ['API/Users/{User}', 'API/Users/{User}'],
+]);
+
 it('rejects malformed static route override keys', function (string $key) {
     expect(fn () => routeOverrideMatcher()->validateKey($key))
         ->toThrow(InvalidArgumentException::class);
@@ -63,6 +73,11 @@ it('rejects malformed static route override keys', function (string $key) {
     'empty host' => ':users',
     'empty route component after host' => 'example.com:',
     'empty route component after ipv6 host' => '[::1]:',
+    'double colon route key' => 'admin::users',
+    'lowercase root method' => 'get_/',
+    'root with trailing path' => '/users',
+    'malformed embedded parameter' => 'users/{1user}.json',
+    'unclosed embedded parameter' => 'files/{name.{ext}',
     'host with underscore' => 'example_com:users',
     'host with empty label' => 'example..com:users',
     'host with leading hyphen label' => '-example.com:users',

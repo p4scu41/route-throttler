@@ -14,7 +14,9 @@ final class RouteOverrideMatcher
 
     private const string URI_LITERAL_SEGMENT_PATTERN = '/^[A-Za-z0-9_~-]+(?:\.[A-Za-z0-9_~-]+)*\z/';
 
-    private const string URI_PARAMETER_SEGMENT_PATTERN = '/^\{[A-Za-z_][A-Za-z0-9_]*\??\}\z/';
+    private const string URI_EMBEDDED_SEGMENT_PATTERN = '/^(?:[A-Za-z0-9._~@-]+|\{[A-Za-z_][A-Za-z0-9_]*\??\})+\z/';
+
+    private const string URI_ROOT_PATTERN = '/^(?:[A-Z]+_)?\/\z/';
 
     /**
      * Validate a static route override map's keys and list structure.
@@ -38,6 +40,14 @@ final class RouteOverrideMatcher
      */
     public function validateKey(string $key, string $path = 'route key'): void
     {
+        $this->normalizeKey($key, $path);
+    }
+
+    /**
+     * Validate a route override key and normalize its domain host to lowercase.
+     */
+    public function normalizeKey(string $key, string $path = 'route key'): string
+    {
         if ($key === '') {
             throw new InvalidArgumentException("Invalid route override key at {$path}: key must not be empty.");
         }
@@ -53,6 +63,8 @@ final class RouteOverrideMatcher
         }
 
         $this->validateRouteComponent($component, $path);
+
+        return $host === null ? $key : strtolower($host).':'.$component;
     }
 
     /**
@@ -154,6 +166,10 @@ final class RouteOverrideMatcher
 
     private function validateUri(string $uri, string $path): void
     {
+        if (preg_match(self::URI_ROOT_PATTERN, $uri) === 1) {
+            return;
+        }
+
         if (str_starts_with($uri, '/') || str_ends_with($uri, '/')) {
             throw new InvalidArgumentException("Invalid route override key at {$path}: URI components must not be empty.");
         }
@@ -162,16 +178,18 @@ final class RouteOverrideMatcher
             throw new InvalidArgumentException("Invalid route override key at {$path}: URI components must not be empty.");
         }
 
+        $allowEmbeddedUriSyntax = str_contains($uri, '/') || str_contains($uri, '{');
+
         foreach (explode('/', $uri) as $segment) {
             if ($segment === '') {
                 throw new InvalidArgumentException("Invalid route override key at {$path}: URI components must not be empty.");
             }
 
-            if (preg_match(self::URI_LITERAL_SEGMENT_PATTERN, $segment) === 1) {
-                continue;
-            }
+            $pattern = $allowEmbeddedUriSyntax
+                ? self::URI_EMBEDDED_SEGMENT_PATTERN
+                : self::URI_LITERAL_SEGMENT_PATTERN;
 
-            if (preg_match(self::URI_PARAMETER_SEGMENT_PATTERN, $segment) === 1) {
+            if (preg_match($pattern, $segment) === 1) {
                 continue;
             }
 

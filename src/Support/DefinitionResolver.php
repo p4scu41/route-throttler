@@ -12,6 +12,7 @@ final class DefinitionResolver
 
     public function __construct(
         private readonly ThrottleValueGate $gate,
+        private readonly ThrottlerDefinitionParser $parser,
     ) {}
 
     /**
@@ -31,49 +32,15 @@ final class DefinitionResolver
             throw new InvalidArgumentException("Unknown throttler [{$name}].");
         }
 
-        $rawDefaults = array_key_exists('defaults', $config)
-            ? $config['defaults']
-            : ConfigurationMerger::PACKAGE_DEFAULTS;
-
-        if (! is_array($rawDefaults)) {
-            throw new InvalidArgumentException('Invalid configuration at route-throttler.defaults: must be an array.');
-        }
-
-        $normalizedDefaults = $this->gate->validateEntry(
-            $rawDefaults,
-            'route-throttler.defaults',
-            allowRoutes: false,
-        );
-        $effectiveDefaults = array_replace(ConfigurationMerger::PACKAGE_DEFAULTS, $normalizedDefaults);
+        $effectiveDefaults = $this->parser->normalizeDefaults($config);
 
         $definition = $throttlers[$name];
-
-        if (! is_array($definition)) {
-            throw new InvalidArgumentException("Invalid throttler definition at route-throttler.throttlers.{$name}: must be an entry or a list of entries.");
-        }
-
-        $isList = $definition !== [] && array_is_list($definition);
-
-        if ($definition === []) {
-            /** @var list<array<mixed>> $rawEntries */
-            $rawEntries = [[]];
-        } elseif ($isList) {
-            $rawEntries = [];
-
-            foreach ($definition as $index => $entry) {
-                if (! is_array($entry)) {
-                    throw new InvalidArgumentException("Invalid throttler definition at route-throttler.throttlers.{$name}.{$index}: each list entry must be an array.");
-                }
-
-                $rawEntries[] = $entry;
-            }
-        } else {
-            $rawEntries = [$definition];
-        }
+        $parsed = $this->parser->parseDefinition($definition, "route-throttler.throttlers.{$name}");
+        $isList = $parsed['is_list'];
 
         $entries = [];
 
-        foreach ($rawEntries as $index => $rawEntry) {
+        foreach ($parsed['entries'] as $index => $rawEntry) {
             $entryPath = $isList
                 ? "route-throttler.throttlers.{$name}.{$index}"
                 : "route-throttler.throttlers.{$name}";

@@ -107,11 +107,11 @@ A named throttler is either one definition entry or a list of entries that a req
 Static `routes` maps accept these key forms:
 
 - route name, such as `admin.users.index`;
-- HTTP method, underscore, and route URI, such as `POST_users` or `POST_users/{user}`;
-- route URI only, such as `users` or `users/{user}`;
+- HTTP method, underscore, and route URI, such as `POST_users`, `POST_users/{user}`, or `GET_/` for the method-qualified root route;
+- route URI only, such as `users`, `users/{user}`, or `/` for the root route;
 - any of the above prefixed by a normalized request host and a colon, such as `example.com:admin.users.index` or `[::1]:users`.
 
-Route names may contain only ASCII letters, digits, underscores, hyphens, and dots. URIs use route path segments and Laravel parameter placeholders such as `{user}` and `{user?}`. Methods use uppercase HTTP method tokens. Domain-qualified keys require a syntactically valid host, with IPv6 hosts in bracketed form and the first colon separating the host from the route component. Whitespace and empty components are invalid.
+Route names may contain only ASCII letters, digits, underscores, hyphens, and dots. URIs use route path segments and Laravel parameter placeholders such as `{user}` and `{user?}`, including the root route URI `/`, the method-qualified root route `GET_/`, and embedded placeholders such as `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. URI segments may contain ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`. Methods use uppercase HTTP method tokens. Domain-qualified keys require a syntactically valid host, with IPv6 hosts in bracketed form and the first colon separating the host from the route component. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 hosts; keys that collide after normalization are rejected with `InvalidArgumentException`. Whitespace and empty components are invalid.
 
 Validation is syntax-only: keys for unregistered routes or other hosts are accepted and ignored. Each override value must be a non-empty list of arrays.
 
@@ -119,7 +119,7 @@ Validation is syntax-only: keys for unregistered routes or other hosts are accep
 
 The service provider validates all static configuration during `boot()` in every environment, including console commands, before any console-only publishing guard. Validation covers `defaults`, every named throttler, every base entry, and every static route override, including unused definitions. Invalid configuration throws `InvalidArgumentException` with the offending config path or throttler, so the application fails fast and `php artisan config:cache` fails for invalid configuration.
 
-Class-string values are contract-checked with reflection and are never instantiated during boot. Abstract and other non-instantiable classes are invalid. Explicit container bindings are resolved at boot to verify the bound object implements the required contract, without calling request-time methods. Static configuration never relies on closures and works with `php artisan config:cache`.
+Class-string values are contract-checked with reflection and are never instantiated during boot. Abstract and other non-instantiable classes are invalid. Explicit container bindings are resolved at boot to verify the bound object implements the required contract, without calling request-time methods. Register those container bindings in a service provider's `register()` method (or otherwise before boot validation). Laravel boots package providers before application providers, so a binding created only in an application provider's `boot()` is not available when the package validates static configuration and fails boot as unresolved. Static configuration never relies on closures and works with `php artisan config:cache`.
 
 ## Middleware
 

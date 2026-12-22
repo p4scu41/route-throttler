@@ -9,11 +9,13 @@ use P4scu41\RouteThrottler\Support\ConfigurationValidator;
 use P4scu41\RouteThrottler\Support\MaxAttempts;
 use P4scu41\RouteThrottler\Support\SanctumKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\AbstractKeyResolver;
+use P4scu41\RouteThrottler\Tests\Fixtures\BootResolverBindingProvider;
 use P4scu41\RouteThrottler\Tests\Fixtures\FakeSanctumKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\NeedsDependencyKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\NotAKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\OtherKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\PrivateConstructorKeyResolver;
+use P4scu41\RouteThrottler\Tests\Fixtures\RegisterResolverBindingProvider;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsMaxAttemptsResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRateLimitResponse;
@@ -21,12 +23,19 @@ use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRoutesResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsWindowSecondsResolver;
 use P4scu41\RouteThrottler\Tests\Support\TestApplication;
 
+/**
+ * @param  array<string, mixed>  $config
+ * @param  array<string, mixed>  $instances
+ * @param  array<string, Closure|string>  $bindings
+ * @param  list<class-string>  $providers
+ */
 function bootRouteThrottlerApp(
     array $config = [],
     array $instances = [],
     array $bindings = [],
+    array $providers = [],
 ): Application {
-    return TestApplication::boot($config, $instances, $bindings);
+    return TestApplication::boot($config, $instances, $bindings, $providers);
 }
 
 function resetTrackedResolvers(): void
@@ -295,6 +304,34 @@ it('rejects broken or wrong-contract container bindings during boot', function (
     'wrong contract' => [fn (): object => new NotAKeyResolver],
     'scalar result' => [fn (): string => 'not-an-object'],
 ]);
+
+it('sees resolver bindings registered by an application provider before boot validation', function () {
+    resetTrackedResolvers();
+
+    $app = bootRouteThrottlerApp(
+        [
+            'throttlers' => [
+                'custom' => ['key' => RegisterResolverBindingProvider::BINDING],
+            ],
+        ],
+        providers: [RegisterResolverBindingProvider::class],
+    );
+
+    expect($app['config']->get('route-throttler.throttlers.custom.key'))->toBe(RegisterResolverBindingProvider::BINDING)
+        ->and(TracksCallsKeyResolver::$constructed)->toBe(1)
+        ->and(TracksCallsKeyResolver::$calls)->toBe(0);
+});
+
+it('does not see resolver bindings created only in an application provider boot phase', function () {
+    expect(fn () => bootRouteThrottlerApp(
+        [
+            'throttlers' => [
+                'custom' => ['key' => BootResolverBindingProvider::BINDING],
+            ],
+        ],
+        providers: [BootResolverBindingProvider::class],
+    ))->toThrow(InvalidArgumentException::class, 'route-throttler.throttlers.custom.key');
+});
 
 it('does not call resolver resolve or response toResponse during boot validation', function () {
     resetTrackedResolvers();

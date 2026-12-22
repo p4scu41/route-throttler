@@ -243,7 +243,12 @@ final class ThrottleValueGate
             $keyString = (string) $key;
             $keyPath = "{$path}.{$keyString}";
 
-            $this->matcher->validateKey($keyString, $keyPath);
+            $normalizedKey = $this->matcher->normalizeKey($keyString, $keyPath);
+
+            if (array_key_exists($normalizedKey, $normalized)) {
+                throw new InvalidArgumentException("Invalid configuration at {$keyPath}: duplicate route override key [{$normalizedKey}] after host normalization.");
+            }
+
             $this->matcher->validateOverrideList($overrideList, $keyPath);
 
             $normalizedList = [];
@@ -258,7 +263,7 @@ final class ThrottleValueGate
                 );
             }
 
-            $normalized[$key] = $normalizedList;
+            $normalized[$normalizedKey] = $normalizedList;
         }
 
         return $normalized;

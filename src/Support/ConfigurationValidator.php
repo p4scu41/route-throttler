@@ -13,6 +13,7 @@ final class ConfigurationValidator
     public function __construct(
         private readonly ThrottleValueGate $gate,
         private readonly SanctumKey $sanctum,
+        private readonly ThrottlerDefinitionParser $parser,
     ) {}
 
     public function validate(mixed $config, string $basePath = 'route-throttler'): void
@@ -21,20 +22,7 @@ final class ConfigurationValidator
             throw new InvalidArgumentException("Invalid configuration at {$basePath}: configuration must be an array.");
         }
 
-        $defaults = array_key_exists('defaults', $config)
-            ? $config['defaults']
-            : ConfigurationMerger::PACKAGE_DEFAULTS;
-
-        if (! is_array($defaults)) {
-            throw new InvalidArgumentException("Invalid configuration at {$basePath}.defaults: must be an array.");
-        }
-
-        $normalizedDefaults = $this->gate->validateEntry(
-            $defaults,
-            "{$basePath}.defaults",
-            allowRoutes: false,
-        );
-        $effectiveDefaults = array_replace(ConfigurationMerger::PACKAGE_DEFAULTS, $normalizedDefaults);
+        $effectiveDefaults = $this->parser->normalizeDefaults($config, $basePath);
 
         $throttlers = array_key_exists('throttlers', $config)
             ? $config['throttlers']
@@ -54,14 +42,10 @@ final class ConfigurationValidator
                 throw new InvalidArgumentException("Invalid throttler name at {$path}: names must match ^[A-Za-z0-9_-]+$.");
             }
 
-            if (! is_array($definition)) {
-                throw new InvalidArgumentException("Invalid throttler definition at {$path}: must be an entry or a list of entries.");
-            }
+            $parsed = $this->parser->parseDefinition($definition, $path);
+            $isList = $parsed['is_list'];
 
-            $isList = $definition !== [] && array_is_list($definition);
-            $entries = $this->extractEntries($definition, $path, $isList);
-
-            foreach ($entries as $index => $entry) {
+            foreach ($parsed['entries'] as $index => $entry) {
                 $entryPath = $isList ? "{$path}.{$index}" : $path;
 
                 $normalizedEntry = $this->gate->validateEntry($entry, $entryPath, allowRoutes: true);
@@ -91,32 +75,5 @@ final class ConfigurationValidator
         if ($sanctumPath !== null && ! $this->sanctum->isAvailable()) {
             $this->gate->assertSanctumAvailable($sanctumPath);
         }
-    }
-
-    /**
-     * @param  array<mixed>  $definition
-     * @return list<array<mixed>>
-     */
-    private function extractEntries(array $definition, string $path, bool $isList): array
-    {
-        if ($definition === []) {
-            return [[]];
-        }
-
-        if (! $isList) {
-            return [$definition];
-        }
-
-        $entries = [];
-
-        foreach ($definition as $index => $entry) {
-            if (! is_array($entry)) {
-                throw new InvalidArgumentException("Invalid throttler definition at {$path}.{$index}: each list entry must be an array.");
-            }
-
-            $entries[] = $entry;
-        }
-
-        return $entries;
     }
 }

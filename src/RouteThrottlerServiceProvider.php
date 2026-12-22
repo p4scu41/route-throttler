@@ -15,6 +15,7 @@ use P4scu41\RouteThrottler\Support\ConfigurationValidator;
 use P4scu41\RouteThrottler\Support\DefinitionResolver;
 use P4scu41\RouteThrottler\Support\RouteOverrideMatcher;
 use P4scu41\RouteThrottler\Support\SanctumKey;
+use P4scu41\RouteThrottler\Support\ThrottlerDefinitionParser;
 use P4scu41\RouteThrottler\Support\ThrottleValueGate;
 
 class RouteThrottlerServiceProvider extends ServiceProvider
@@ -44,18 +45,28 @@ class RouteThrottlerServiceProvider extends ServiceProvider
             });
         }
 
+        if (! $this->app->bound(ThrottlerDefinitionParser::class)) {
+            $this->app->singleton(ThrottlerDefinitionParser::class, function (Container $app): ThrottlerDefinitionParser {
+                return new ThrottlerDefinitionParser($app->make(ThrottleValueGate::class));
+            });
+        }
+
         if (! $this->app->bound(ConfigurationValidator::class)) {
             $this->app->singleton(ConfigurationValidator::class, function (Container $app): ConfigurationValidator {
                 return new ConfigurationValidator(
                     $app->make(ThrottleValueGate::class),
                     $app->make(SanctumKey::class),
+                    $app->make(ThrottlerDefinitionParser::class),
                 );
             });
         }
 
         if (! $this->app->bound(DefinitionResolver::class)) {
             $this->app->singleton(DefinitionResolver::class, function (Container $app): DefinitionResolver {
-                return new DefinitionResolver($app->make(ThrottleValueGate::class));
+                return new DefinitionResolver(
+                    $app->make(ThrottleValueGate::class),
+                    $app->make(ThrottlerDefinitionParser::class),
+                );
             });
         }
     }

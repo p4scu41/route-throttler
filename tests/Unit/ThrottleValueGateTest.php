@@ -263,6 +263,59 @@ it('validates static route override entries through the gate', function () {
     ]);
 });
 
+it('normalizes domain-qualified route override hosts and rejects normalized duplicates', function () {
+    $normalized = throttleValueGate()->validateEntry([
+        'routes' => [
+            'Example.COM:Admin.Users.Index' => [
+                ['max_attempts' => 2],
+            ],
+            '[2001:DB8::1]:GET_files/{name}.{ext}' => [
+                ['max_attempts' => 3],
+            ],
+        ],
+    ], 'entry');
+
+    expect($normalized['routes'])->toBe([
+        'example.com:Admin.Users.Index' => [
+            ['max_attempts' => 2],
+        ],
+        '[2001:db8::1]:GET_files/{name}.{ext}' => [
+            ['max_attempts' => 3],
+        ],
+    ]);
+
+    expect(fn () => throttleValueGate()->validateEntry([
+        'routes' => [
+            'Example.COM:users' => [['max_attempts' => 1]],
+            'example.com:users' => [['max_attempts' => 2]],
+        ],
+    ], 'entry'))->toThrow(InvalidArgumentException::class, 'duplicate route override key');
+});
+
+it('accepts root and embedded-parameter route uris through static overrides', function () {
+    $normalized = throttleValueGate()->validateEntry([
+        'routes' => [
+            '/' => [['max_attempts' => 1]],
+            'GET_/' => [['max_attempts' => 2]],
+            '.well-known/openid-configuration' => [['max_attempts' => 3]],
+            'users/{user}.json' => [['max_attempts' => 4]],
+            'files/{name}.{ext}' => [['max_attempts' => 5]],
+            'post-{id}' => [['max_attempts' => 6]],
+            '@{username}' => [['max_attempts' => 7]],
+        ],
+    ], 'entry');
+
+    expect(array_keys($normalized['routes']))->toBe([
+        '/',
+        'GET_/',
+        '.well-known/openid-configuration',
+        'users/{user}.json',
+        'files/{name}.{ext}',
+        'post-{id}',
+        '@{username}',
+    ]);
+});
+
 it('requires sanctum availability only when requested by the caller', function () {
     $gate = throttleValueGate(sanctumAvailable: false);
 
