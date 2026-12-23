@@ -335,7 +335,7 @@ function configureThrowingRouteThrottlerCacheStore(Throwable $failure, bool $fai
 
     app('cache')->extend(
         'throwing',
-        static fn ($app, array $config) => $app['cache']->repository($store, $config),
+        fn ($app, array $config) => $app['cache']->repository($store, $config),
     );
 
     app()->forgetInstance('cache.store');
