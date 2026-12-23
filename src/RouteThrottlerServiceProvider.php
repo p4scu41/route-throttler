@@ -13,6 +13,7 @@ use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
 use P4scu41\RouteThrottler\Support\ConfigurationMerger;
 use P4scu41\RouteThrottler\Support\ConfigurationValidator;
 use P4scu41\RouteThrottler\Support\DefinitionResolver;
+use P4scu41\RouteThrottler\Support\MiddlewarePriority;
 use P4scu41\RouteThrottler\Support\RouteOverrideMatcher;
 use P4scu41\RouteThrottler\Support\SanctumKey;
 use P4scu41\RouteThrottler\Support\ThrottlerDefinitionParser;
@@ -78,7 +79,9 @@ class RouteThrottlerServiceProvider extends ServiceProvider
     {
         $this->validateConfiguration();
 
-        $this->app->make(Router::class)->aliasMiddleware('route-throttler', ThrottleRouteRequests::class);
+        $router = $this->app->make(Router::class);
+        $router->aliasMiddleware('route-throttler', ThrottleRouteRequests::class);
+        MiddlewarePriority::register($this->app, $router);
 
         if (! $this->app->runningInConsole()) {
             return;

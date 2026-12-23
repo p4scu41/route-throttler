@@ -237,7 +237,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 9: Built-in IP Key Strategy
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The built-in `key = ip` strategy derives bucket identity from `$request->ip()`.
 - **Requirements:**
   - Recognized built-in key value `ip`.
@@ -252,7 +252,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 10: Request Host Normalization and Base Bucket Key Construction
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Base bucket keys use normalized request hosts, stable base indices, key strategy values, resolved identifiers, and an unambiguous hash input, without leaking raw identities.
 - **Requirements:**
   - Base bucket components: named throttler, stable bucket index, normalized request host, resolved key strategy (`ip`, `user`, `sanctum`, or `custom:{configured-key-value}`), and resolved identifier.
@@ -274,7 +274,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 11: Core Middleware Request Lifecycle and Check-Then-Hit Enforcement
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** For base throttler entries, the middleware resolves effective entries, checks all active limits before incrementing any counter, increments all active limits on success before running downstream, and rejects exceeded requests without consuming attempts.
 - **Requirements:**
   - For each request, load the named throttler definition from Feature 7, merge base entries with `defaults`, pass effective `key`, `max_attempts`, `window_seconds`, and `response` values through the validation gate, and build one base bucket per active base entry.
@@ -302,7 +302,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 12: Cache Store Behavior and Failure Propagation
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The limiter uses Laravel's default cache store through `RateLimiter` check-then-hit operations, with accepted concurrent overshoot and unchanged propagation of cache failures.
 - **Requirements:**
   - No database tables or migrations are required; the limiter uses the application's configured cache store.
@@ -319,7 +319,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 13: Middleware Priority Registration and Application Placement
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The service provider inserts the middleware into Laravel's middleware priority list immediately after `AuthenticatesRequests` by default, with idempotent registration, router fallback, and preservation of application-defined placement.
 - **Requirements:**
   - During `boot()`, insert `ThrottleRouteRequests` immediately after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests`.
