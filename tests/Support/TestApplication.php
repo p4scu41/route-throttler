@@ -33,13 +33,14 @@ final class TestApplication extends TestbenchApplication
      * @param  array<string, mixed>  $instances
      * @param  array<string, Closure|string>  $bindings
      * @param  list<class-string>  $providers
+     * @param  (Closure(FoundationApplication): void)|null  $resolvingCallback
      */
-    public static function boot(?array $config = null, array $instances = [], array $bindings = [], array $providers = []): FoundationApplication
+    public static function boot(?array $config = null, array $instances = [], array $bindings = [], array $providers = [], ?Closure $resolvingCallback = null): FoundationApplication
     {
         $originalContainer = Container::getInstance();
         $originalFacadeApplication = Facade::getFacadeApplication();
 
-        $application = self::make(null, null, [
+        $application = self::make(null, $resolvingCallback, [
             'extra' => [
                 'providers' => [RouteThrottlerServiceProvider::class, ...$providers],
                 'dont-discover' => ['*'],

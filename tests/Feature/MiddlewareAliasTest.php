@@ -53,7 +53,7 @@ it('rejects invalid middleware parameters before the route handler runs', functi
 ]);
 
 it('rejects malformed middleware throttler names in direct invocation', function (string $name) {
-    $middleware = new ThrottleRouteRequests;
+    $middleware = app(ThrottleRouteRequests::class);
     $request = Request::create('/direct', 'GET');
     $nextCalled = false;
     $next = function (Request $request) use (&$nextCalled): Response {
@@ -75,7 +75,7 @@ it('rejects malformed middleware throttler names in direct invocation', function
 ]);
 
 it('rejects missing and extra direct middleware parameters before calling next', function () {
-    $middleware = new ThrottleRouteRequests;
+    $middleware = app(ThrottleRouteRequests::class);
     $request = Request::create('/direct', 'GET');
     $nextCalled = false;
     $next = function (Request $request) use (&$nextCalled): Response {
@@ -92,7 +92,7 @@ it('rejects missing and extra direct middleware parameters before calling next',
 });
 
 it('delegates to next for a valid direct middleware invocation', function () {
-    $middleware = new ThrottleRouteRequests;
+    $middleware = app(ThrottleRouteRequests::class);
     $request = Request::create('/direct', 'GET');
     $nextCalled = false;
     $next = function (Request $request) use (&$nextCalled): Response {

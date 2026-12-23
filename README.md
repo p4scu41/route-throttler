@@ -2,7 +2,7 @@
 
 Laravel package for named route throttling with shared defaults, contract-based extension points, route overrides, and strict configuration validation.
 
-This first release unit provides the configuration and validation foundation: Composer metadata, public contracts and value objects, publishable configuration, the shared validation gate, static route override syntax validation, middleware alias and parameter validation, named throttler definition resolution, and boot-time static configuration validation. Request-time rate-limit enforcement is delivered in the next release unit.
+This release unit adds the base throttling runtime on top of the configuration and validation foundation: `key = ip` identity resolution, normalized request-host and hashed base bucket keys, check-then-hit enforcement across all active base entries using Laravel's `RateLimiter` and the configured default cache store, and middleware priority registration immediately after `AuthenticatesRequests`. Route overrides, `user` and `sanctum` identity strategies, unlimited entries, custom resolvers, custom responses, events, and rate-limit headers are delivered in later release units.
 
 ## Installation
 
@@ -139,6 +139,20 @@ Route::name('admin.')
 ```
 
 The throttler name is required, must exist in `throttlers`, and must match `^[A-Za-z0-9_-]+$`. Names are case-sensitive and are looked up with direct array access, never config dot notation. The throttler name is the only supported positional parameter; extra parameters throw `InvalidArgumentException`. Missing, unknown, or invalid middleware parameters fail with `InvalidArgumentException` before the route handler runs. Referencing the middleware by class is not part of the public API.
+
+### Base throttling runtime
+
+For each request, the middleware resolves the named throttler's base entries with inherited `defaults`. Every active base entry is checked with `RateLimiter::tooManyAttempts()` before any counter is incremented. If any active limit is exceeded, the request is rejected with `ThrottleRequestsException` and no counter is incremented, so a rejected `429` response does not consume or extend the lockout. Otherwise every active entry is incremented with `RateLimiter::hit()` before the downstream request runs, and the downstream response is returned unchanged; a failed downstream request still consumes its attempts.
+
+Exactly `max_attempts` requests are allowed per window for each active base entry. Base buckets use the named throttler, the stable 1-based base entry position, the normalized request host, the resolved key strategy, and the resolved identifier. The request host is `$request->getHost()` lowercased with any port removed and any trailing dot stripped, following Laravel's trusted-proxy configuration. Bucket keys hash an unambiguous JSON encoding as `route-throttler:{sha1(...)}` and never contain raw IP addresses or user identifiers. Base buckets do not include route identity, so every route and route group on the same host that applies the same named throttler shares one base budget per identity, including `GET` and `POST` on the same URI. Different hosts, throttler names, and base entries keep independent buckets.
+
+This release unit enforces finite base entries with the built-in `key = ip` strategy. The limiter uses Laravel's default cache store through `RateLimiter` with no tables or migrations; configure a shared cache store such as Redis or the database cache for multi-server applications. Cache read and write failures propagate unchanged, and the standard check-then-hit sequence accepts brief concurrent overshoot.
+
+### Middleware priority
+
+During `boot()`, the service provider inserts `ThrottleRouteRequests` immediately after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` in Laravel's middleware priority list, using `Illuminate\Foundation\Http\Kernel::addToMiddlewarePriorityAfter()` when available and falling back to the router's public `$middlewarePriority` array otherwise. Registration is idempotent, appends the middleware when the anchor is absent from a custom priority list, and preserves application-defined placement from `appendToPriorityList()` or `prependToPriorityList()`.
+
+By default the middleware is ordered before `ThrottleRequests`, `ThrottleRequestsWithRedis`, `AuthenticatesSessions`, `SubstituteBindings`, and `Authorize`, so authentication runs first and blocked requests are rejected before model binding and authorization. Priority ordering applies only to non-global middleware; the middleware remains opt-in and must be attached to a route or route group. Routes without the alias remain unthrottled, and the middleware has no effect on console commands or queued jobs.
 
 ## Public API
 
