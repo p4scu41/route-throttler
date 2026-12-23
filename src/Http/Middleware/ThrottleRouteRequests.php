@@ -57,6 +57,10 @@ final class ThrottleRouteRequests
         $buckets = [];
 
         foreach ($definition->entries as $entry) {
+            if (! empty($entry->routes) || $entry->response !== null) {
+                throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->position} routes and response are not supported in this release unit.");
+            }
+
             if (! is_int($entry->maxAttempts)) {
                 throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->position} max_attempts is not supported in this release unit.");
             }

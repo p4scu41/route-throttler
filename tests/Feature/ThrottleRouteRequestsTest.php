@@ -8,6 +8,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\ThrowingCacheStore;
+use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRateLimitResponse;
+use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRoutesResolver;
 
 function setRouteThrottlerRuntimeConfig(array $throttlers, array $defaults = []): void
 {
@@ -253,6 +255,43 @@ it('shares one base bucket across routes, route groups, and GET/POST on the same
     $key = routeThrottlerIpBucketKey('shared', 1, 'example.test', $ip);
 
     expect($limiter->attempts($key))->toBe(4);
+});
+
+it('rejects unsupported routes and response values at request time', function (array $entry) {
+    setRouteThrottlerRuntimeConfig([
+        'unsupported' => $entry,
+    ]);
+
+    Route::get('/unsupported', fn () => 'ok')->middleware('route-throttler:unsupported');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.65']);
+    $this->withoutExceptionHandling();
+
+    expect(fn () => $this->get('http://example.test/unsupported'))
+        ->toThrow(
+            InvalidArgumentException::class,
+            'Throttler [unsupported] entry 1 routes and response are not supported in this release unit.',
+        );
+})->with([
+    'routes map' => [['routes' => ['users' => [['max_attempts' => 1]]]]],
+    'routes resolver' => [['routes' => TracksCallsRoutesResolver::class]],
+    'response class' => [['response' => TracksCallsRateLimitResponse::class]],
+]);
+
+it('accepts explicit null routes and response values on base entries', function () {
+    setRouteThrottlerRuntimeConfig([
+        'nullable' => [
+            'max_attempts' => 1,
+            'routes' => null,
+            'response' => null,
+        ],
+    ]);
+
+    Route::get('/nullable', fn () => 'ok')->middleware('route-throttler:nullable');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.66'])
+        ->get('http://example.test/nullable')
+        ->assertOk();
 });
 
 it('normalizes request hosts for base buckets and isolates different hosts', function () {

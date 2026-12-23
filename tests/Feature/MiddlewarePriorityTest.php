@@ -120,6 +120,31 @@ it('appends the middleware when the anchor is absent from a custom priority list
     ]);
 });
 
+it('inserts immediately after the anchor when the anchor is first in a custom priority list', function () {
+    $app = TestApplication::boot(
+        resolvingCallback: function (FoundationApplication $app): void {
+            $app->afterResolving(HttpKernelContract::class, function ($kernel): void {
+                $kernel->setMiddlewarePriority([
+                    AuthenticatesRequests::class,
+                    ThrottleRequests::class,
+                    SubstituteBindings::class,
+                ]);
+            });
+        },
+    );
+
+    $kernel = $app->make(HttpKernelContract::class);
+    $expected = [
+        AuthenticatesRequests::class,
+        ThrottleRouteRequests::class,
+        ThrottleRequests::class,
+        SubstituteBindings::class,
+    ];
+
+    expect($kernel->getMiddlewarePriority())->toBe($expected)
+        ->and($app->make(Router::class)->middlewarePriority)->toBe($expected);
+});
+
 it('falls back to the router priority list when the Foundation HTTP kernel is unavailable', function () {
     $container = new Container;
     $router = new Router(new Dispatcher($container), $container);

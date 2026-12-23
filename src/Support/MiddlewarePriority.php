@@ -24,12 +24,53 @@ final class MiddlewarePriority
         $kernel = self::resolveKernel($app);
 
         if ($kernel !== null) {
-            $kernel->addToMiddlewarePriorityAfter(self::ANCHOR, $middleware);
+            self::registerOnKernel($kernel, $middleware);
 
             return;
         }
 
         self::registerOnRouter($router, $middleware);
+    }
+
+    private static function registerOnKernel(FoundationKernel $kernel, string $middleware): void
+    {
+        $priorityBefore = $kernel->getMiddlewarePriority();
+        $alreadyPresent = in_array($middleware, $priorityBefore, true);
+
+        $kernel->addToMiddlewarePriorityAfter(self::ANCHOR, $middleware);
+
+        if ($alreadyPresent) {
+            return;
+        }
+
+        $priority = $kernel->getMiddlewarePriority();
+        $anchorIndex = array_search(self::ANCHOR, $priority, true);
+
+        if (! is_int($anchorIndex) || ($priority[$anchorIndex + 1] ?? null) === $middleware) {
+            return;
+        }
+
+        if (! self::supportsPriorityReplacement($kernel)) {
+            return;
+        }
+
+        $corrected = [];
+
+        foreach ($priority as $existing) {
+            if ($existing !== $middleware) {
+                $corrected[] = $existing;
+            }
+        }
+
+        $anchorIndex = array_search(self::ANCHOR, $corrected, true);
+
+        if (! is_int($anchorIndex)) {
+            return;
+        }
+
+        array_splice($corrected, $anchorIndex + 1, 0, [$middleware]);
+
+        $kernel->setMiddlewarePriority($corrected);
     }
 
     private static function resolveKernel(Container $app): ?FoundationKernel
@@ -59,6 +100,11 @@ final class MiddlewarePriority
     private static function supportsPriorityRegistration(object $kernel): bool
     {
         return method_exists($kernel, 'addToMiddlewarePriorityAfter');
+    }
+
+    private static function supportsPriorityReplacement(object $kernel): bool
+    {
+        return method_exists($kernel, 'setMiddlewarePriority');
     }
 
     private static function registerOnRouter(Router $router, string $middleware): void
