@@ -2,7 +2,7 @@
 
 Laravel package for named route throttling with shared defaults, contract-based extension points, route overrides, and strict configuration validation.
 
-This release unit adds the base throttling runtime on top of the configuration and validation foundation: `key = ip` identity resolution, normalized request-host and hashed base bucket keys, check-then-hit enforcement across all active base entries using Laravel's `RateLimiter` and the configured default cache store, and middleware priority registration immediately after `AuthenticatesRequests`. Route overrides, `user` and `sanctum` identity strategies, unlimited entries, custom resolvers, custom responses, events, and rate-limit headers are delivered in later release units.
+This release unit adds identity strategies, limit extensions, and window semantics on top of the base throttling runtime: `key = user`, optional `key = sanctum`, unlimited `max_attempts` entries, custom `KeyResolver`, `MaxAttemptsResolver`, and `WindowSecondsResolver` execution with per-request memoization and return-value validation, and documented window TTL behavior. Route overrides, custom responses, events, and rate-limit headers are delivered in later release units.
 
 ## Installation
 
@@ -140,7 +140,7 @@ Route::name('admin.')
 
 The throttler name is required, must exist in `throttlers`, and must match `^[A-Za-z0-9_-]+$`. Names are case-sensitive and are looked up with direct array access, never config dot notation. The throttler name is the only supported positional parameter; extra parameters throw `InvalidArgumentException`. Missing, unknown, or invalid middleware parameters fail with `InvalidArgumentException` before the route handler runs. Referencing the middleware by class is not part of the public API.
 
-### Base throttling runtime
+### Request throttling runtime
 
 For each request, the middleware resolves the named throttler's base entries with inherited `defaults`. Every active base entry is checked with `RateLimiter::tooManyAttempts()` before any counter is incremented. If any active limit is exceeded, the request is rejected with `ThrottleRequestsException` and no counter is incremented, so a rejected `429` response does not consume or extend the lockout. Otherwise every active entry is incremented with `RateLimiter::hit()` before the downstream request runs, and the downstream response is returned unchanged; a failed downstream request still consumes its attempts.
 
@@ -148,13 +148,23 @@ Exactly `max_attempts` requests are allowed per window for each active base entr
 
 The request host is client-controlled unless your application restricts it. Because the host is part of every base bucket, a client that can send arbitrary `Host` headers can obtain a fresh budget for each host, including for login throttling. Restrict accepted hosts before relying on host-scoped buckets, for example with Laravel's `$middleware->trustHosts(...)` in `bootstrap/app.php` or a web-server host allowlist.
 
-This release unit enforces finite base entries with the built-in `key = ip` strategy and rejects entries that configure `routes` or a custom `response` with `InvalidArgumentException` at request time until those features are delivered. The limiter uses Laravel's default cache store through `RateLimiter` with no tables or migrations; configure a shared cache store such as Redis or the database cache for multi-server applications. Cache read and write failures propagate unchanged, and the standard check-then-hit sequence accepts brief concurrent overshoot.
+### Identity strategies and limit extensions
+
+`key = ip` identifies requests by client IP and treats authenticated and guest requests from the same IP as the same identity. `key = user` uses the authenticated user's auth identifier cast to a string and falls back to the client IP for guests. `key = sanctum` checks the authenticated user's current access token and, when it has a non-empty primary key, uses `token:{id}`; users without a persisted token (such as Sanctum's `TransientToken` or users without `currentAccessToken()`) use `user:{auth identifier}`; guests use `ip:{ip}`. The token's plaintext bearer token, hash, and abilities are never used or stored in the bucket. Sanctum support remains optional and is required only when configuration uses `key = sanctum`.
+
+An entry with `max_attempts = MaxAttempts::Unlimited` or the normalized string `unlimited` is skipped entirely: it creates no bucket and consumes no counter. A throttler containing both finite and unlimited entries still enforces its finite entries.
+
+Custom `KeyResolver`, `MaxAttemptsResolver`, and `WindowSecondsResolver` class-strings or container bindings are resolved through Laravel's container with constructor dependency injection. Each configured resolver is resolved and its `resolve()` method is called at most once per request, memoizing the result for repeated entries or throttlers. Resolver return values are validated at request time: a `KeyResolver` must return a non-empty string, a `MaxAttemptsResolver` must return an integer `>= 1` or `MaxAttempts::Unlimited`, and a `WindowSecondsResolver` must return an integer `>= 1`. Invalid return values throw `UnexpectedValueException` naming the resolver, and exceptions thrown by a resolver propagate unchanged.
+
+`window_seconds` controls the bucket decay TTL and may be a positive integer, positive integer string, or `WindowSecondsResolver`. Laravel's `RateLimiter` stores the decay TTL when a bucket is first created, and later hits do not rewrite it. If a `WindowSecondsResolver` returns a different value while a bucket already exists, the existing bucket keeps its original TTL and the new window applies only after that bucket expires and a new one is created. Immediate dynamic-window changes are not supported; clear the bucket from the cache or use a different throttler name or key strategy when an immediate change is required.
+
+Runtime support for `routes` and custom `response` values is delivered in later release units; until then entries that configure them are rejected with `InvalidArgumentException` at request time. The limiter uses Laravel's default cache store through `RateLimiter` with no tables or migrations; configure a shared cache store such as Redis or the database cache for multi-server applications. Cache read and write failures propagate unchanged, and the standard check-then-hit sequence accepts brief concurrent overshoot.
 
 ### Middleware priority
 
 During `boot()`, the service provider inserts `ThrottleRouteRequests` immediately after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` in Laravel's middleware priority list, using `Illuminate\Foundation\Http\Kernel::addToMiddlewarePriorityAfter()` when available and falling back to the router's public `$middlewarePriority` array otherwise. Registration is idempotent, appends the middleware when the anchor is absent from a custom priority list, and preserves application-defined placement from `appendToPriorityList()` or `prependToPriorityList()`.
 
-By default the middleware is ordered before `ThrottleRequests`, `ThrottleRequestsWithRedis`, `AuthenticatesSessions`, `SubstituteBindings`, and `Authorize`, so authentication runs first and blocked requests are rejected before model binding and authorization. Priority ordering applies only to non-global middleware; the middleware remains opt-in and must be attached to a route or route group. Routes without the alias remain unthrottled, and the middleware has no effect on console commands or queued jobs.
+By default the middleware is ordered before `ThrottleRequests`, `ThrottleRequestsWithRedis`, `AuthenticatesSessions`, `SubstituteBindings`, and `Authorize`, so authentication runs first and blocked requests are rejected before model binding and authorization. Applications can move the middleware after `Authorize`, for example with `$middleware->priority(...)` or `addToMiddlewarePriorityAfter()`, when a custom resolver depends on authorization state; the service provider preserves that placement. Priority ordering applies only to non-global middleware; the middleware remains opt-in and must be attached to a route or route group. Routes without the alias remain unthrottled, and the middleware has no effect on console commands or queued jobs.
 
 ## Public API
 

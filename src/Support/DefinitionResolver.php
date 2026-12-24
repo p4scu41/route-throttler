@@ -32,7 +32,7 @@ final class DefinitionResolver
             throw new InvalidArgumentException("Unknown throttler [{$name}].");
         }
 
-        $effectiveDefaults = $this->parser->normalizeDefaults($config);
+        $effectiveDefaults = $this->parser->normalizeDefaults($config, resolveContainerBindings: false);
 
         $definition = $throttlers[$name];
         $parsed = $this->parser->parseDefinition($definition, "route-throttler.throttlers.{$name}");
@@ -45,7 +45,7 @@ final class DefinitionResolver
                 ? "route-throttler.throttlers.{$name}.{$index}"
                 : "route-throttler.throttlers.{$name}";
 
-            $normalized = $this->gate->validateEntry($rawEntry, $entryPath, allowRoutes: true);
+            $normalized = $this->gate->validateEntry($rawEntry, $entryPath, allowRoutes: true, resolveContainerBindings: false);
             $effective = array_replace($effectiveDefaults, $normalized);
 
             $entries[] = new ThrottlerEntry(

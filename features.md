@@ -354,7 +354,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 14: Built-in User Key Strategy
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The built-in `key = user` strategy uses the authenticated user's identifier and falls back to the client IP for guests.
 - **Requirements:**
   - Recognized built-in key value `user`.
@@ -372,7 +372,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 15: Optional Sanctum Access-Token Key Strategy
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The built-in `key = sanctum` strategy identifies persisted Sanctum access tokens, authenticated users without persisted tokens, and guest IPs through a prefixed fallback chain, while keeping `laravel/sanctum` optional.
 - **Requirements:**
   - Recognized built-in key value `sanctum`, recognized before class/binding resolution.
@@ -396,7 +396,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 16: Max Attempts, Numeric Strings, and Unlimited Entries
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `max_attempts` accepts positive integers, positive integer strings, `MaxAttempts::Unlimited` or its normalized `unlimited` string, or `MaxAttemptsResolver`. Unlimited entries are excluded from all rate-limit processing.
 - **Requirements:**
   - `MaxAttempts` backed enum is provided by Feature 2; validation gate accepts integer `>= 1`, positive integer string matching `^[1-9][0-9]*$`, `MaxAttempts::Unlimited`, exact string `unlimited`, or a class/binding implementing `MaxAttemptsResolver`.
@@ -416,7 +416,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 17: Custom Resolver Contracts and Container Resolution
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `key`, `max_attempts`, and `window_seconds` accept contract implementations resolved from Laravel's container, with per-request memoization and request-time return-value validation.
 - **Requirements:**
   - Contracts `KeyResolver`, `MaxAttemptsResolver`, and `WindowSecondsResolver` are provided by Feature 2 with the signatures in `spec.md` section 11.
@@ -440,7 +440,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 18: Window Duration and TTL Semantics
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `window_seconds` controls the bucket decay window and may be an integer, positive integer string, or `WindowSecondsResolver`. Existing buckets retain their original TTL when a dynamic resolver changes its value.
 - **Requirements:**
   - Accept an integer `>= 1`, a positive integer string matching `^[1-9][0-9]*$`, or a class/binding implementing `WindowSecondsResolver`.
