@@ -14,10 +14,19 @@ final class RouteIdentity
         $route = $request->route();
         $method = strtoupper($request->getMethod());
 
+        if ($method === 'HEAD') {
+            $method = 'GET';
+        }
+
         if ($route instanceof Route) {
             $name = $route->getName();
 
-            if (is_string($name) && $name !== '') {
+            if (
+                is_string($name)
+                && $name !== ''
+                && ! str_contains($name, 'generated::')
+                && ! str_ends_with($name, '.')
+            ) {
                 return $name;
             }
 

@@ -28,3 +28,29 @@ it('falls back to method and request path when no route is available', function 
 
     expect(RouteIdentity::fromRequest($request))->toBe('GET|users/42');
 });
+
+it('canonicalizes HEAD requests to GET for route identity', function () {
+    $request = Request::create('http://example.test/users/42', 'HEAD');
+    $route = new Route(['GET'], 'users/{user}', static fn () => null);
+    $request->setRouteResolver(static fn () => $route);
+
+    expect(RouteIdentity::fromRequest($request))->toBe('GET|users/{user}');
+
+    $requestWithoutRoute = Request::create('http://example.test/users/42', 'HEAD');
+
+    expect(RouteIdentity::fromRequest($requestWithoutRoute))->toBe('GET|users/42');
+});
+
+it('ignores generated and trailing-dot route names from cached unnamed routes', function (string $routeName) {
+    $request = Request::create('http://example.test/users/42', 'GET');
+    $route = new Route(['GET'], 'users/{user}', static fn () => null);
+    $route->name($routeName);
+    $request->setRouteResolver(static fn () => $route);
+
+    expect(RouteIdentity::fromRequest($request))->toBe('GET|users/{user}');
+})->with([
+    'generated route name' => 'generated::abc123',
+    'prefixed generated route name' => 'admin.generated::abc123',
+    'bare group prefix name' => 'admin.',
+    'trailing-dot route name' => 'users.show.',
+]);

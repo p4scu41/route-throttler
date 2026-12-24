@@ -181,6 +181,51 @@ it('matches route overrides using domain-qualified-first precedence', function (
     expect(routeOverrideMatcher()->match($routes, $request))->toBeNull();
 });
 
+it('matches GET_ overrides for HEAD requests with HEAD_ precedence at both levels', function () {
+    $request = routeOverrideMatcherRequest('HEAD', 'http://example.test/users/42', 'users/{user}', 'users.show');
+    $routes = [
+        'users.show' => [['marker' => 'route-name']],
+        'HEAD_users/{user}' => [['marker' => 'head-method-uri']],
+        'GET_users/{user}' => [['marker' => 'get-method-uri']],
+        'users/{user}' => [['marker' => 'uri']],
+        'example.test:users.show' => [['marker' => 'domain-route-name']],
+        'example.test:HEAD_users/{user}' => [['marker' => 'domain-head-method-uri']],
+        'example.test:GET_users/{user}' => [['marker' => 'domain-get-method-uri']],
+        'example.test:users/{user}' => [['marker' => 'domain-uri']],
+    ];
+
+    $expected = [
+        ['example.test:users.show', 'domain-route-name'],
+        ['example.test:HEAD_users/{user}', 'domain-head-method-uri'],
+        ['example.test:GET_users/{user}', 'domain-get-method-uri'],
+        ['example.test:users/{user}', 'domain-uri'],
+        ['users.show', 'route-name'],
+        ['HEAD_users/{user}', 'head-method-uri'],
+        ['GET_users/{user}', 'get-method-uri'],
+        ['users/{user}', 'uri'],
+    ];
+
+    foreach ($expected as [$matchedKey, $marker]) {
+        $match = routeOverrideMatcher()->match($routes, $request);
+
+        expect($match)->toBe([['marker' => $marker]]);
+
+        unset($routes[$matchedKey]);
+    }
+
+    expect(routeOverrideMatcher()->match($routes, $request))->toBeNull();
+});
+
+it('matches a GET_ override for a HEAD request on a GET route', function () {
+    $request = Request::create('http://example.test/users/42', 'HEAD');
+    $route = new Route(['GET'], 'users/{user}', static fn () => null);
+    $request->setRouteResolver(static fn () => $route);
+
+    expect(routeOverrideMatcher()->match([
+        'GET_users/{user}' => [['max_attempts' => 1]],
+    ], $request))->toBe([['max_attempts' => 1]]);
+});
+
 it('matches route overrides by domain-qualified name, METHOD_uri, and URI independently', function (string $key) {
     $request = routeOverrideMatcherRequest('POST', 'http://Example.TEST.:8080/users/42', 'users/{user}', 'users.store');
 

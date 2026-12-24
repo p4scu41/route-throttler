@@ -220,9 +220,11 @@ final class RouteOverrideMatcher
             $routeUri = $route->uri();
         }
 
-        $methodUri = $routeUri === null
-            ? null
-            : strtoupper($request->getMethod()).'_'.$routeUri;
+        $method = strtoupper($request->getMethod());
+        $methods = $method === 'HEAD' ? ['HEAD', 'GET'] : [$method];
+        $methodUris = $routeUri === null
+            ? []
+            : array_map(static fn (string $method): string => $method.'_'.$routeUri, $methods);
 
         $candidates = [];
 
@@ -230,7 +232,7 @@ final class RouteOverrideMatcher
             $candidates[] = $host.':'.$routeName;
         }
 
-        if ($methodUri !== null) {
+        foreach ($methodUris as $methodUri) {
             $candidates[] = $host.':'.$methodUri;
         }
 
@@ -242,7 +244,7 @@ final class RouteOverrideMatcher
             $candidates[] = $routeName;
         }
 
-        if ($methodUri !== null) {
+        foreach ($methodUris as $methodUri) {
             $candidates[] = $methodUri;
         }
 

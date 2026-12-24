@@ -146,6 +146,137 @@ it('matches METHOD_uri over URI-only and uses opaque route identity for unnamed 
     expect($limiter->attempts($key))->toBe(1);
 });
 
+it('applies GET_ overrides and shares the GET route bucket for HEAD requests', function () {
+    setRouteOverrideConfig([
+        'head-get-override' => [
+            'max_attempts' => 5,
+            'routes' => [
+                'GET_head-users' => [
+                    ['max_attempts' => 1],
+                ],
+            ],
+        ],
+    ]);
+
+    Route::get('/head-users', fn () => 'ok')->middleware('route-throttler:head-get-override');
+
+    $ip = '203.0.113.35';
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    $url = 'http://example.test/head-users';
+
+    $this->get($url)->assertOk();
+    $this->head($url)->assertStatus(429);
+
+    $limiter = app(RateLimiterInstance::class);
+    $key = routeOverrideBucketKey(
+        'head-get-override',
+        '1.0',
+        'example.test',
+        'GET|head-users',
+        'ip',
+        $ip,
+    );
+
+    expect($limiter->attempts($key))->toBe(1)
+        ->and($limiter->attempts(routeOverrideBucketKey(
+            'head-get-override',
+            '1.0',
+            'example.test',
+            'HEAD|head-users',
+            'ip',
+            $ip,
+        )))->toBe(0);
+});
+
+it('uses HEAD_method overrides before GET_method overrides for HEAD requests', function () {
+    setRouteOverrideConfig([
+        'head-precedence' => [
+            'max_attempts' => 5,
+            'routes' => [
+                'HEAD_head-precedence' => [
+                    ['max_attempts' => 1],
+                ],
+                'GET_head-precedence' => [
+                    ['max_attempts' => 5],
+                ],
+            ],
+        ],
+    ]);
+
+    Route::get('/head-precedence', fn () => 'ok')->middleware('route-throttler:head-precedence');
+
+    $ip = '203.0.113.36';
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    $url = 'http://example.test/head-precedence';
+
+    $this->head($url)->assertOk();
+    $this->head($url)->assertStatus(429);
+
+    $limiter = app(RateLimiterInstance::class);
+    $key = routeOverrideBucketKey(
+        'head-precedence',
+        '1.0',
+        'example.test',
+        'GET|head-precedence',
+        'ip',
+        $ip,
+    );
+
+    expect($limiter->attempts($key))->toBe(1);
+});
+
+it('uses stable route URI identities for cached unnamed routes', function () {
+    setRouteOverrideConfig([
+        'cached-routes' => [
+            'max_attempts' => 5,
+            'routes' => [
+                'cached-plain' => [
+                    ['max_attempts' => 1],
+                ],
+                'cached-admin' => [
+                    ['max_attempts' => 1],
+                ],
+            ],
+        ],
+    ]);
+
+    Route::get('/cached-plain', fn () => 'ok')->middleware('route-throttler:cached-routes');
+    Route::name('admin.')->group(function () {
+        Route::get('/cached-admin', fn () => 'ok')->middleware('route-throttler:cached-routes');
+    });
+
+    $router = app('router');
+    $router->getRoutes()->refreshNameLookups();
+    $router->setCompiledRoutes($router->getRoutes()->compile());
+
+    $ip = '203.0.113.37';
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+
+    $this->get('http://example.test/cached-plain')->assertOk();
+    $this->get('http://example.test/cached-plain')->assertStatus(429);
+    $this->get('http://example.test/cached-admin')->assertOk();
+    $this->get('http://example.test/cached-admin')->assertStatus(429);
+
+    $limiter = app(RateLimiterInstance::class);
+
+    expect($limiter->attempts(routeOverrideBucketKey(
+        'cached-routes',
+        '1.0',
+        'example.test',
+        'GET|cached-plain',
+        'ip',
+        $ip,
+    )))->toBe(1)
+        ->and($limiter->attempts(routeOverrideBucketKey(
+            'cached-routes',
+            '1.0',
+            'example.test',
+            'GET|cached-admin',
+            'ip',
+            $ip,
+        )))->toBe(1);
+});
+
 it('matches a URI-only override when no more specific key exists', function () {
     setRouteOverrideConfig([
         'uri-only' => [
