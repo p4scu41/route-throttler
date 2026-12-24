@@ -465,7 +465,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 19: Route Override Matching and Precedence
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A throttler's static `routes` map selects the single most specific matching override key using domain-qualified-first matching precedence, group-prefixed route URIs, and exact normalized host matching.
 - **Requirements:**
   - Match route override keys by route name, `METHOD_uri`, URI only, and domain-qualified forms.
@@ -488,7 +488,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 20: Route Override Replacement, Inheritance, and Effective Order
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A matched route override list replaces its base entry in place and every override entry inherits unspecified values from its parent base entry. Explicit nulls count as defined values, and effective order governs ties and bucket indices.
 - **Requirements:**
   - Route overrides are resolved independently for each base definition.
@@ -513,7 +513,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 21: Stable Bucket Indices, Route-Override Bucket Scope, and Cache Key Encoding
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Bucket indices remain stable across unrelated configuration changes, matched route overrides use route-specific buckets, and bucket keys hash an unambiguous serialization without leaking raw identities.
 - **Requirements:**
   - Stable bucket indices: a base entry uses its 1-based position in the throttler list (`1`, `2`, …); an override entry uses its parent base position plus zero-based sub-index (`1.0`, `1.1`, …).
@@ -541,7 +541,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 22: Routes Resolver Extension
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A base entry's `routes` value may be a class or container binding implementing `RoutesResolver`, which returns the override entries for the current request instead of a static map.
 - **Requirements:**
   - Contract `P4scu41\RouteThrottler\Contracts\RoutesResolver` is provided by Feature 2 with `resolve(Request $request): array`.

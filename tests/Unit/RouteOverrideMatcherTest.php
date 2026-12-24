@@ -2,11 +2,31 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use P4scu41\RouteThrottler\Support\RouteOverrideMatcher;
 
 function routeOverrideMatcher(): RouteOverrideMatcher
 {
     return new RouteOverrideMatcher;
+}
+
+function routeOverrideMatcherRequest(
+    string $method,
+    string $url,
+    string $routeUri,
+    ?string $routeName = null,
+): Request {
+    $request = Request::create($url, $method);
+    $route = new Route([$method], $routeUri, static fn () => null);
+
+    if ($routeName !== null) {
+        $route->name($routeName);
+    }
+
+    $request->setRouteResolver(static fn () => $route);
+
+    return $request;
 }
 
 it('accepts every documented static route override key form', function (string $key) {
@@ -129,6 +149,93 @@ it('rejects invalid route override list structures', function (mixed $value) {
     'list with null' => [[null]],
     'list with mixed entries' => [[['max_attempts' => 1], 'bad']],
 ]);
+
+it('matches route overrides using domain-qualified-first precedence', function () {
+    $request = routeOverrideMatcherRequest('GET', 'http://example.test/users/42', 'users/{user}', 'users.show');
+    $routes = [
+        'users.show' => [['marker' => 'route-name']],
+        'GET_users/{user}' => [['marker' => 'method-uri']],
+        'users/{user}' => [['marker' => 'uri']],
+        'example.test:users.show' => [['marker' => 'domain-route-name']],
+        'example.test:GET_users/{user}' => [['marker' => 'domain-method-uri']],
+        'example.test:users/{user}' => [['marker' => 'domain-uri']],
+    ];
+
+    $expected = [
+        ['example.test:users.show', 'domain-route-name'],
+        ['example.test:GET_users/{user}', 'domain-method-uri'],
+        ['example.test:users/{user}', 'domain-uri'],
+        ['users.show', 'route-name'],
+        ['GET_users/{user}', 'method-uri'],
+        ['users/{user}', 'uri'],
+    ];
+
+    foreach ($expected as [$matchedKey, $marker]) {
+        $match = routeOverrideMatcher()->match($routes, $request);
+
+        expect($match)->toBe([['marker' => $marker]]);
+
+        unset($routes[$matchedKey]);
+    }
+
+    expect(routeOverrideMatcher()->match($routes, $request))->toBeNull();
+});
+
+it('matches route overrides by domain-qualified name, METHOD_uri, and URI independently', function (string $key) {
+    $request = routeOverrideMatcherRequest('POST', 'http://Example.TEST.:8080/users/42', 'users/{user}', 'users.store');
+
+    expect(routeOverrideMatcher()->match([$key => [['max_attempts' => 1]]], $request))
+        ->toBe([['max_attempts' => 1]]);
+})->with([
+    'domain qualified route name' => 'example.test:users.store',
+    'domain qualified method and uri' => 'example.test:POST_users/{user}',
+    'domain qualified uri' => 'example.test:users/{user}',
+    'route name' => 'users.store',
+    'method and uri' => 'POST_users/{user}',
+    'uri' => 'users/{user}',
+]);
+
+it('matches group-prefixed route URIs and ignores unprefixed keys', function () {
+    $request = routeOverrideMatcherRequest('GET', 'http://example.test/parent/test2', 'parent/test2');
+
+    expect(routeOverrideMatcher()->match([
+        'test2' => [['marker' => 'unprefixed']],
+        'parent/test2' => [['marker' => 'prefixed']],
+    ], $request))->toBe([['marker' => 'prefixed']]);
+
+    expect(routeOverrideMatcher()->match([
+        'test2' => [['marker' => 'unprefixed']],
+    ], $request))->toBeNull();
+});
+
+it('matches bracketed IPv6 hosts exactly and falls back to domain-agnostic keys', function () {
+    $request = routeOverrideMatcherRequest('GET', 'http://[::1]/users', 'users');
+
+    expect(routeOverrideMatcher()->match([
+        '[::1]:users' => [['marker' => 'ipv6']],
+        'users' => [['marker' => 'agnostic']],
+    ], $request))->toBe([['marker' => 'ipv6']]);
+
+    $otherHost = routeOverrideMatcherRequest('GET', 'http://[2001:db8::1]/users', 'users');
+
+    expect(routeOverrideMatcher()->match([
+        '[::1]:users' => [['marker' => 'ipv6']],
+        'users' => [['marker' => 'agnostic']],
+    ], $otherHost))->toBe([['marker' => 'agnostic']]);
+});
+
+it('falls back from a domain-qualified key to the domain-agnostic key on another host', function () {
+    $routes = [
+        'example.test:users.show' => [['marker' => 'domain-name']],
+        'users.show' => [['marker' => 'agnostic-name']],
+    ];
+
+    $sameHost = routeOverrideMatcherRequest('GET', 'http://example.test/users/42', 'users/{user}', 'users.show');
+    $otherHost = routeOverrideMatcherRequest('GET', 'http://other.test/users/42', 'users/{user}', 'users.show');
+
+    expect(routeOverrideMatcher()->match($routes, $sameHost))->toBe([['marker' => 'domain-name']])
+        ->and(routeOverrideMatcher()->match($routes, $otherHost))->toBe([['marker' => 'agnostic-name']]);
+});
 
 it('validates every key and list in a static routes map', function () {
     $matcher = new RouteOverrideMatcher;

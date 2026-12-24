@@ -48,3 +48,26 @@ it('does not leak raw custom identifiers into bucket keys', function () {
         ->and($key)->not->toContain('secret-user-123')
         ->and($key)->not->toContain('TenantKeyResolver');
 });
+
+it('builds route-override bucket keys from hashed unambiguous components including route identity', function () {
+    $components = ['admin', '1.0', 'example.com', 'admin.users.index', 'user', '42'];
+    $expected = 'route-throttler:'.hash('sha1', json_encode($components, JSON_THROW_ON_ERROR));
+
+    $key = BucketKey::routeOverride(
+        throttler: 'admin',
+        bucketIndex: '1.0',
+        host: 'example.com',
+        routeIdentity: 'admin.users.index',
+        keyStrategy: 'user',
+        identifier: '42',
+    );
+
+    expect($key)->toBe($expected)
+        ->and($key)->not->toBe(BucketKey::base('admin', '1.0', 'example.com', 'user', '42'))
+        ->and($key)->not->toBe(BucketKey::routeOverride('admin', '1.0', 'example.com', 'admin.users.show', 'user', '42'))
+        ->and($key)->not->toBe(BucketKey::routeOverride('admin', '1.1', 'example.com', 'admin.users.index', 'user', '42'))
+        ->and($key)->not->toBe(BucketKey::routeOverride('admin', '1.0', 'other.example.com', 'admin.users.index', 'user', '42'))
+        ->and($key)->not->toContain('42')
+        ->and($key)->not->toContain('admin.users.index')
+        ->and($key)->not->toContain('example.com');
+});

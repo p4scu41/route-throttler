@@ -201,7 +201,7 @@ final class ThrottleValueGate
     }
 
     /**
-     * @return array<mixed, list<array<string, mixed>>>|string|null
+     * @return array<string, list<array<string, mixed>>>|string|null
      */
     private function normalizeRoutes(mixed $value, string $path, bool $requireSanctumAvailability, bool $resolveContainerBindings): array|string|null
     {
@@ -234,7 +234,7 @@ final class ThrottleValueGate
 
     /**
      * @param  array<mixed>  $routes
-     * @return array<mixed, list<array<string, mixed>>>
+     * @return array<string, list<array<string, mixed>>>
      */
     private function normalizeRoutesMap(array $routes, string $path, bool $requireSanctumAvailability, bool $resolveContainerBindings): array
     {

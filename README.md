@@ -2,7 +2,7 @@
 
 Laravel package for named route throttling with shared defaults, contract-based extension points, route overrides, and strict configuration validation.
 
-This release unit adds identity strategies, limit extensions, and window semantics on top of the base throttling runtime: `key = user`, optional `key = sanctum`, unlimited `max_attempts` entries, custom `KeyResolver`, `MaxAttemptsResolver`, and `WindowSecondsResolver` execution with per-request memoization and return-value validation, and documented window TTL behavior. Route overrides, custom responses, events, and rate-limit headers are delivered in later release units.
+This release unit adds route overrides and dynamic `RoutesResolver` support on top of the base throttling runtime. Available behavior includes `key = user`, optional `key = sanctum`, unlimited `max_attempts` entries, custom `KeyResolver`, `MaxAttemptsResolver`, `WindowSecondsResolver`, and `RoutesResolver` execution with per-request memoization and return-value validation, documented window TTL behavior, static route overrides with documented matching precedence and inheritance, stable bucket indices, and route-specific override buckets. Custom responses, events, and rate-limit headers are delivered in later release units.
 
 ## Installation
 
@@ -113,7 +113,34 @@ Static `routes` maps accept these key forms:
 
 Route names may contain only ASCII letters, digits, underscores, hyphens, and dots. URIs use route path segments and Laravel parameter placeholders such as `{user}` and `{user?}`, including the root route URI `/`, root method-qualified routes such as `GET_/`, `MKCOL_/`, and `M-SEARCH_/`, and embedded placeholders such as `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. Single-segment URIs without `/` or `{` use the stricter literal form: ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots only between non-empty runs and no `@`; `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. URIs containing `/` or `{` allow segments with ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`. Methods use uppercase HTTP method tokens; root method prefixes use uppercase ASCII letters, digits, and hyphens. Domain-qualified keys require a syntactically valid host, with IPv6 hosts in bracketed form and the first colon separating the host from the route component. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 hosts; keys that collide after normalization are rejected with `InvalidArgumentException`. Whitespace and empty components are invalid.
 
-Validation is syntax-only: keys for unregistered routes or other hosts are accepted and ignored. Each override value must be a non-empty list of arrays.
+Validation is syntax-only: keys for unregistered routes or other hosts are accepted and ignored. Each static override value must be a non-empty list of arrays.
+
+### Route override matching and inheritance
+
+For each base entry, the middleware matches the current request against its static `routes` map using the normalized request host and the matched route. The URI is Laravel's matched route URI without a leading slash and includes route group prefixes, so a route registered under `Route::prefix('parent')` matches `parent/test2`, not `test2`. Domain matching is exact; wildcard hosts and pattern keys are not supported, and bracketed IPv6 hosts such as `[::1]` must match exactly.
+
+Matching precedence is:
+
+1. `domain:route name`;
+2. `domain:METHOD_uri`;
+3. `domain:uri`;
+4. exact route name;
+5. `METHOD_uri`;
+6. `uri`.
+
+Only the first matching key is used. If no key matches, the base entry applies. A domain-qualified key applies only on its host; on another host, the matching domain-agnostic key is used instead when present.
+
+When a route override matches, its list replaces that base entry in place for the request rather than adding to it, and the request must pass every entry in the override list. Each override entry independently inherits any value it does not define from its parent base entry, including values inherited from `defaults` and `response`, excluding `routes`. An explicit `null` counts as a defined value at every inheritance level, so `response => null` in a base entry or override entry clears an inherited custom response and selects the default exception behavior. Override entries do not accept their own `routes` key, and unlimited `max_attempts` entries are skipped using the same rule as base entries.
+
+Effective order is the base list in declared order, with each matched override list replacing its base entry in place and override entries in their list order. Bucket indices are stable opaque tokens: a base entry uses its 1-based position in the throttler list (`1`, `2`, …), and an override entry uses its parent base position plus a zero-based sub-index (`1.0`, `1.1`, …). Changing one override list does not renumber other base entries or override lists.
+
+A matched override uses a route-specific bucket that includes the base bucket components (named throttler, stable bucket index, normalized request host, key strategy, and identifier) plus the route identity: the route name when the matched route has one; otherwise `HTTP method + "|" + route URI`; or, if no route is available, `HTTP method + "|" + request path`. The normalized host remains a separate component, so the same route override is isolated per host. Two different routes with overrides use separate buckets even when their override values are identical, and a route override never consumes or extends the base entry's shared budget on other routes. This also applies to a response-only override. Route-override bucket keys hash an unambiguous JSON encoding as `route-throttler:{sha1(encode([throttler, bucket-index, host, route-identity, key-strategy, identifier]))}` and never contain raw IP addresses or user identifiers.
+
+### `RoutesResolver`
+
+A base entry's `routes` value may be a class-string or container binding implementing `P4scu41\RouteThrottler\Contracts\RoutesResolver`. The resolver returns a list of override entry arrays directly; it does not return a static route-key map. An empty list means no route override applies and the base entry is used. Each returned entry is merged with its parent base entry using the same inheritance rules as static overrides.
+
+The configured resolver is resolved from the container at most once per request and memoized, so `resolve()` runs at most once per request and its result is shared across base entries in that throttler. The complete result is validated at request time before any bucket is checked or changed. Invalid result shapes, invalid override entries, unknown keys, nested `routes`, invalid values or response classes, and `key = sanctum` when Sanctum is unavailable throw `UnexpectedValueException` naming the resolver. Exceptions thrown by the resolver propagate unchanged.
 
 ### Boot validation and `config:cache`
 
@@ -154,11 +181,11 @@ The request host is client-controlled unless your application restricts it. Beca
 
 An entry with `max_attempts = MaxAttempts::Unlimited` or the normalized string `unlimited` is skipped entirely: it creates no bucket and consumes no counter. A throttler containing both finite and unlimited entries still enforces its finite entries.
 
-Custom `KeyResolver`, `MaxAttemptsResolver`, and `WindowSecondsResolver` class-strings or container bindings are resolved through Laravel's container with constructor dependency injection. Each configured resolver is resolved and its `resolve()` method is called at most once per request, memoizing the result for repeated entries or throttlers. Resolver return values are validated at request time: a `KeyResolver` must return a non-empty string, a `MaxAttemptsResolver` must return an integer `>= 1` or `MaxAttempts::Unlimited`, and a `WindowSecondsResolver` must return an integer `>= 1`. Invalid return values throw `UnexpectedValueException` naming the resolver, and exceptions thrown by a resolver propagate unchanged.
+Custom `KeyResolver`, `MaxAttemptsResolver`, `WindowSecondsResolver`, and `RoutesResolver` class-strings or container bindings are resolved through Laravel's container with constructor dependency injection. Each configured resolver is resolved and its `resolve()` method is called at most once per request, memoizing the result for repeated entries or throttlers. Resolver return values are validated at request time: a `KeyResolver` must return a non-empty string, a `MaxAttemptsResolver` must return an integer `>= 1` or `MaxAttempts::Unlimited`, a `WindowSecondsResolver` must return an integer `>= 1`, and a `RoutesResolver` must return a list of override entry arrays. Invalid return values throw `UnexpectedValueException` naming the resolver, and exceptions thrown by a resolver propagate unchanged.
 
 `window_seconds` controls the bucket decay TTL and may be a positive integer, positive integer string, or `WindowSecondsResolver`. Laravel's `RateLimiter` stores the decay TTL when a bucket is first created, and later hits do not rewrite it. If a `WindowSecondsResolver` returns a different value while a bucket already exists, the existing bucket keeps its original TTL and the new window applies only after that bucket expires and a new one is created. Immediate dynamic-window changes are not supported; clear the bucket from the cache or use a different throttler name or key strategy when an immediate change is required.
 
-Runtime support for `routes` and custom `response` values is delivered in later release units; until then entries that configure them are rejected with `InvalidArgumentException` at request time. The limiter uses Laravel's default cache store through `RateLimiter` with no tables or migrations; configure a shared cache store such as Redis or the database cache for multi-server applications. Cache read and write failures propagate unchanged, and the standard check-then-hit sequence accepts brief concurrent overshoot.
+Runtime support for custom `response` values, rate-limit headers, and events is delivered in later release units; until then entries whose effective `response` is non-null are rejected with `InvalidArgumentException` at request time. The limiter uses Laravel's default cache store through `RateLimiter` with no tables or migrations; configure a shared cache store such as Redis or the database cache for multi-server applications. Cache read and write failures propagate unchanged, and the standard check-then-hit sequence accepts brief concurrent overshoot.
 
 ### Middleware priority
 

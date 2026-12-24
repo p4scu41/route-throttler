@@ -7,7 +7,7 @@ namespace P4scu41\RouteThrottler\Support;
 final readonly class ThrottlerEntry
 {
     /**
-     * @param  array<mixed, list<array<string, mixed>>>|string|null  $routes
+     * @param  array<string, list<array<string, mixed>>>|string|null  $routes
      */
     public function __construct(
         public string $throttler,

@@ -83,7 +83,7 @@ return [
 ];
 ```
 
-A named throttler is one entry or a list of entries that must all pass. An empty array is a single entry inheriting `defaults`. A base entry may add a `routes` map of overrides; each override value is a non-empty list of entry arrays.
+A named throttler is one entry or a list of entries that must all pass. An empty array is a single entry inheriting `defaults`. A base entry may add a static `routes` map of overrides or a `RoutesResolver` class/binding; each static override value is a non-empty list of entry arrays.
 
 Use `key = ip` for client-IP identity, `key = user` for authenticated user identity with a guest IP fallback, and `key = sanctum` only when Sanctum is installed. A missing, `null`, or empty user identifier falls back to the client IP. `key = sanctum` resolves persisted tokens as `token:{id}`, falls back to `user:{identifier}` for users without a persisted token such as Sanctum's `TransientToken`, and falls back to `ip:{ip}` for guests or when the identifier is `null` or empty; it never includes the bearer token, its hash, or abilities in the bucket. Boot validation checks Sanctum availability only when a static definition resolves `key = sanctum`.
 
@@ -112,7 +112,11 @@ The request throttling runtime resolves each active base entry, checks all of th
 
 The request host comes from the client's `Host` header and is part of every base bucket. Restrict accepted hosts before relying on host-scoped budgets, for example with Laravel's `$middleware->trustHosts(...)` in `bootstrap/app.php` or a web-server host allowlist; otherwise changing the header yields a fresh budget for each host.
 
-Runtime support for `routes` and custom `response` values is delivered in later release units; until then entries that configure them are rejected with `InvalidArgumentException` at request time.
+Static route overrides are matched per base entry using the normalized host and matched route. Precedence is `domain:route name`, `domain:METHOD_uri`, `domain:uri`, exact route name, `METHOD_uri`, then `uri`; only the first match is used, and no match falls back to the base entry. URIs are Laravel's route URI without a leading slash and include group prefixes (for `Route::prefix('parent')`, match `parent/test2`, not `test2`). Domain matching is exact, including bracketed IPv6 hosts, with no wildcards. A matched override list replaces its base entry in place, all of its entries must pass, and each override entry independently inherits unspecified values from its parent base entry (including `defaults` and `response`). Explicit `null` counts as defined, so `response => null` clears an inherited custom response. Effective order keeps base entries in declared order with matched override lists in place; base bucket indices are 1-based positions and override indices use the parent position plus a zero-based sub-index (`1.0`, `1.1`, …). A matched override uses a route-specific bucket that adds route identity to the base bucket components: the route name when available, otherwise `METHOD|route URI`, or `METHOD|request path` when no route is available. Overrides never consume or extend the base budget on other routes, and they remain isolated per host. A response-only override also uses a route-specific bucket.
+
+A `RoutesResolver` class or container binding returns override entry arrays directly, not a static route-key map. An empty list means the base entry applies. The resolver is memoized per request across base entries, and its complete result is validated before any bucket is checked or changed: malformed output, invalid override entries, nested `routes`, invalid values or responses, and `key = sanctum` without Sanctum throw `UnexpectedValueException` naming the resolver. Resolver exceptions propagate unchanged.
+
+Runtime support for custom `response` values, rate-limit headers, and events is delivered in later release units; until then entries whose effective `response` is non-null are rejected with `InvalidArgumentException` at request time.
 
 The service provider registers the middleware in Laravel's priority list immediately after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` during boot, is idempotent, preserves application-defined `appendToPriorityList()`, `prependToPriorityList()`, or after-`Authorize` placement, and falls back to the router priority list when the Foundation HTTP kernel is unavailable. Place the middleware after `Authorize` when a custom resolver depends on authorization state. The middleware is not global; attach it only to routes or groups that need throttling.
 
@@ -120,14 +124,14 @@ The limiter uses Laravel's configured default cache store through `RateLimiter`,
 
 ### 5. Configure route overrides and extension points
 
-Use static route override keys in one of these forms: route name (`admin.users.index`), method plus route URI (`POST_users`, `POST_users/{user}`, `GET_/`, `MKCOL_/`, or `M-SEARCH_/`), route URI (`users/{user}` or `/`), or a domain-qualified host prefix (`example.com:admin.users.index` or `[::1]:users`). Root and multi-segment or embedded-placeholder URIs such as `/`, `GET_/`, `MKCOL_/`, `M-SEARCH_/`, `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}` are valid. Single-segment URIs without `/` or `{` use the stricter literal form (dot-separated runs of ASCII letters, digits, `_`, `~`, and `-`; no `@`), so `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. Root method prefixes use uppercase ASCII letters, digits, and hyphens. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 hosts; keys that collide after normalization are invalid. Key grammar is strict and syntax-only; do not use wildcard hosts or pattern keys.
+A base entry's `routes` value may be a static map or a class/binding implementing `RoutesResolver`. Use static route override keys in one of these forms: route name (`admin.users.index`), method plus route URI (`POST_users`, `POST_users/{user}`, `GET_/`, `MKCOL_/`, or `M-SEARCH_/`), route URI (`users/{user}` or `/`), or a domain-qualified host prefix (`example.com:admin.users.index` or `[::1]:users`). Root and multi-segment or embedded-placeholder URIs such as `/`, `GET_/`, `MKCOL_/`, `M-SEARCH_/`, `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}` are valid. Single-segment URIs without `/` or `{` use the stricter literal form (dot-separated runs of ASCII letters, digits, `_`, `~`, and `-`; no `@`), so `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. Root method prefixes use uppercase ASCII letters, digits, and hyphens. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 hosts; keys that collide after normalization are invalid. Key grammar is strict and syntax-only; do not use wildcard hosts or pattern keys. Matching precedence is domain-qualified route name, domain-qualified `METHOD_uri`, domain-qualified URI, exact route name, `METHOD_uri`, then URI; matched override lists replace their base entry in place with per-entry inheritance, and route override requests use route-specific buckets with stable base-plus-sub-index indices.
 
 Configure custom behavior by class-string or container binding key that implements one of the contracts:
 
 - `P4scu41\RouteThrottler\Contracts\KeyResolver` returns a non-empty identity string.
 - `P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver` returns an integer or `MaxAttempts::Unlimited`.
 - `P4scu41\RouteThrottler\Contracts\WindowSecondsResolver` returns an integer.
-- `P4scu41\RouteThrottler\Contracts\RoutesResolver` returns override entry arrays.
+- `P4scu41\RouteThrottler\Contracts\RoutesResolver` returns override entry arrays directly; an empty array means use the base entry.
 - `P4scu41\RouteThrottler\Contracts\RateLimitResponse` builds the custom blocked response.
 
 Accepted values are declared in configuration with exact rules: `max_attempts` and `window_seconds` accept integers `>= 1` or positive integer strings matching `^[1-9][0-9]*$`; decimal, signed, whitespace-padded, leading-zero, and exponent forms are invalid. The exact string `unlimited` is accepted only for `max_attempts` and normalizes to `MaxAttempts::Unlimited`.
@@ -159,6 +163,8 @@ Read before executing:
 - do not reference the middleware class directly or expect a `RouteThrottler` facade
 - do not use dots, colons, commas, whitespace, or empty throttler names
 - do not use `routes` in `defaults` or in a route override entry, even with `null`
+- do not return a static route-key map from `RoutesResolver`; return override entry arrays
+- do not rely on wildcard hosts or pattern route keys; domain matching is exact
 - do not install or require Sanctum unless the application uses `key = sanctum`
 - do not register resolver or response container bindings only in an application provider's `boot()`: package boot validation runs before application providers boot, so register them during `register()`
 - do not document package internals here; keep the skill focused on adoption in Laravel apps

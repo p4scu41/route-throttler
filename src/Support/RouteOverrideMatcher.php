@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace P4scu41\RouteThrottler\Support;
 
+use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use InvalidArgumentException;
 
 final class RouteOverrideMatcher
@@ -17,6 +19,25 @@ final class RouteOverrideMatcher
     private const string URI_EMBEDDED_SEGMENT_PATTERN = '/^(?:[A-Za-z0-9._~@-]+|\{[A-Za-z_][A-Za-z0-9_]*\??\})+\z/';
 
     private const string URI_ROOT_PATTERN = '/^(?:[A-Z][A-Z0-9-]*_)?\/\z/';
+
+    /**
+     * Match the most specific route override list for the request.
+     *
+     * Keys are expected to be validated and have normalized domain hosts.
+     *
+     * @param  array<string, list<array<string, mixed>>>  $routes
+     * @return list<array<string, mixed>>|null
+     */
+    public function match(array $routes, Request $request): ?array
+    {
+        foreach ($this->candidateKeys($request) as $candidate) {
+            if (array_key_exists($candidate, $routes)) {
+                return $routes[$candidate];
+            }
+        }
+
+        return null;
+    }
 
     /**
      * Validate a static route override map's keys and list structure.
@@ -177,6 +198,59 @@ final class RouteOverrideMatcher
                 throw new InvalidArgumentException("Invalid route override key at {$path}: host is not valid.");
             }
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function candidateKeys(Request $request): array
+    {
+        $host = RequestHost::fromRequest($request);
+        $route = $request->route();
+        $routeName = null;
+        $routeUri = null;
+
+        if ($route instanceof Route) {
+            $name = $route->getName();
+
+            if (is_string($name) && $name !== '') {
+                $routeName = $name;
+            }
+
+            $routeUri = $route->uri();
+        }
+
+        $methodUri = $routeUri === null
+            ? null
+            : strtoupper($request->getMethod()).'_'.$routeUri;
+
+        $candidates = [];
+
+        if ($routeName !== null) {
+            $candidates[] = $host.':'.$routeName;
+        }
+
+        if ($methodUri !== null) {
+            $candidates[] = $host.':'.$methodUri;
+        }
+
+        if ($routeUri !== null) {
+            $candidates[] = $host.':'.$routeUri;
+        }
+
+        if ($routeName !== null) {
+            $candidates[] = $routeName;
+        }
+
+        if ($methodUri !== null) {
+            $candidates[] = $methodUri;
+        }
+
+        if ($routeUri !== null) {
+            $candidates[] = $routeUri;
+        }
+
+        return $candidates;
     }
 
     private function validateRouteComponent(string $component, string $path): void
