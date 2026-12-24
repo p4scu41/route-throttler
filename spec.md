@@ -347,7 +347,7 @@ $request->user()?->getAuthIdentifier()
 
 The identifier is cast to a string.
 
-If no authenticated user is available, the middleware falls back to `$request->ip()`. This prevents guests from being completely unthrottled and avoids throwing a 500 error when the middleware is accidentally placed before authentication middleware.
+If no authenticated user is available, or the authenticated user's `getAuthIdentifier()` returns `null` or an empty string, the middleware falls back to `$request->ip()`. This prevents guests and users without a persisted identifier from being completely unthrottled or sharing an empty bucket, and avoids throwing a 500 error when the middleware is accidentally placed before authentication middleware.
 
 When using `key = user`, the middleware is registered after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` in Laravel's middleware priority list (section 14). By default, authentication therefore runs first even when a route lists `route-throttler` before `auth`, and `$request->user()` is populated. The IP fallback still applies to guests and to applications that override the default priority placement.
 
@@ -356,7 +356,7 @@ When using `key = user`, the middleware is registered after `Illuminate\Contract
 Use the Sanctum access token when one authenticated the request, with a fallback chain:
 
 1. **Persisted access token** — when the authenticated user's `currentAccessToken()` returns an object with a non-empty primary key: identifier `token:{id}`.
-2. **Authenticated user without a persisted token** — for example Sanctum's `TransientToken` used by SPA cookie authentication, or any user model that does not expose `currentAccessToken()`: identifier `user:{auth identifier}`.
+2. **Authenticated user without a persisted token** — for example Sanctum's `TransientToken` used by SPA cookie authentication, or any user model that does not expose `currentAccessToken()`: identifier `user:{auth identifier}` when the auth identifier is non-empty; if it is `null` or empty, fall back to `ip:{ip}`.
 3. **Guest** — identifier `ip:{ip}`.
 
 Only the token's primary key is used. The plaintext bearer token, its hash, and its abilities are never read by the package, stored, or included in the bucket.

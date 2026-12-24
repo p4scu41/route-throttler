@@ -18,7 +18,7 @@ final class ThrottlerDefinitionParser
      * @param  array<string, mixed>  $config
      * @return array<string, mixed>
      */
-    public function normalizeDefaults(array $config, string $basePath = 'route-throttler'): array
+    public function normalizeDefaults(array $config, string $basePath = 'route-throttler', bool $resolveContainerBindings = true): array
     {
         $rawDefaults = array_key_exists('defaults', $config)
             ? $config['defaults']
@@ -32,6 +32,7 @@ final class ThrottlerDefinitionParser
             $rawDefaults,
             "{$basePath}.defaults",
             allowRoutes: false,
+            resolveContainerBindings: $resolveContainerBindings,
         );
 
         return array_replace(ConfigurationMerger::PACKAGE_DEFAULTS, $normalizedDefaults);

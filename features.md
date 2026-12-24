@@ -354,12 +354,12 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 14: Built-in User Key Strategy
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The built-in `key = user` strategy uses the authenticated user's identifier and falls back to the client IP for guests.
 - **Requirements:**
   - Recognized built-in key value `user`.
   - Use `$request->user()?->getAuthIdentifier()` cast to a string.
-  - If no authenticated user is available, fall back to `$request->ip()`.
+  - If no authenticated user is available, or the identifier is `null` or an empty string, fall back to `$request->ip()`.
   - The IP fallback prevents guests from being unthrottled and avoids a 500 error when the middleware is placed before authentication middleware.
   - The default middleware priority placement after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` (Feature 13) ensures authentication normally runs first even when `route-throttler` is listed before `auth`; the fallback still applies to guests and applications overriding priority placement.
 - **Testing Requirements:**
@@ -372,11 +372,11 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 15: Optional Sanctum Access-Token Key Strategy
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The built-in `key = sanctum` strategy identifies persisted Sanctum access tokens, authenticated users without persisted tokens, and guest IPs through a prefixed fallback chain, while keeping `laravel/sanctum` optional.
 - **Requirements:**
   - Recognized built-in key value `sanctum`, recognized before class/binding resolution.
-  - Resolve identifiers in order: persisted access token with a non-empty primary key → `token:{id}`; authenticated user without a persisted token (for example Sanctum's `TransientToken` or a user that does not expose `currentAccessToken()`) → `user:{auth identifier}`; guest → `ip:{ip}`.
+  - Resolve identifiers in order: persisted access token with a non-empty primary key → `token:{id}`; authenticated user without a persisted token (for example Sanctum's `TransientToken` or a user that does not expose `currentAccessToken()`) with a non-empty auth identifier → `user:{auth identifier}`; guest or missing/empty auth identifier → `ip:{ip}`.
   - Use only the token's primary key; never read, store, or include the plaintext bearer token, its hash, or its abilities in the bucket.
   - The resolved key strategy remains `sanctum` for all three cases; identifier prefixes prevent collisions.
   - Resolve the user through `$request->user()`; call `currentAccessToken()` only when the user object exposes it; read the token key through `getKey()` when the method exists; treat a null or empty key as no persisted token; cast token key and user identifier to strings.
@@ -396,7 +396,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 16: Max Attempts, Numeric Strings, and Unlimited Entries
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `max_attempts` accepts positive integers, positive integer strings, `MaxAttempts::Unlimited` or its normalized `unlimited` string, or `MaxAttemptsResolver`. Unlimited entries are excluded from all rate-limit processing.
 - **Requirements:**
   - `MaxAttempts` backed enum is provided by Feature 2; validation gate accepts integer `>= 1`, positive integer string matching `^[1-9][0-9]*$`, `MaxAttempts::Unlimited`, exact string `unlimited`, or a class/binding implementing `MaxAttemptsResolver`.
@@ -416,7 +416,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 17: Custom Resolver Contracts and Container Resolution
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `key`, `max_attempts`, and `window_seconds` accept contract implementations resolved from Laravel's container, with per-request memoization and request-time return-value validation.
 - **Requirements:**
   - Contracts `KeyResolver`, `MaxAttemptsResolver`, and `WindowSecondsResolver` are provided by Feature 2 with the signatures in `spec.md` section 11.
@@ -440,7 +440,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 18: Window Duration and TTL Semantics
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `window_seconds` controls the bucket decay window and may be an integer, positive integer string, or `WindowSecondsResolver`. Existing buckets retain their original TTL when a dynamic resolver changes its value.
 - **Requirements:**
   - Accept an integer `>= 1`, a positive integer string matching `^[1-9][0-9]*$`, or a class/binding implementing `WindowSecondsResolver`.

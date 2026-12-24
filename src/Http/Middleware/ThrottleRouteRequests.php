@@ -6,13 +6,17 @@ namespace P4scu41\RouteThrottler\Http\Middleware;
 
 use Closure;
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Support\DefinitionResolver;
+use P4scu41\RouteThrottler\Support\LimitValueResolver;
+use P4scu41\RouteThrottler\Support\MaxAttempts;
 use P4scu41\RouteThrottler\Support\RateLimitKey;
 use P4scu41\RouteThrottler\Support\RequestHost;
+use P4scu41\RouteThrottler\Support\ThrottlerEntry;
 use Symfony\Component\HttpFoundation\Response;
 
 final class ThrottleRouteRequests
@@ -22,6 +26,7 @@ final class ThrottleRouteRequests
     public function __construct(
         private readonly DefinitionResolver $definitions,
         private readonly RateLimiter $limiter,
+        private readonly Container $container,
     ) {}
 
     /**
@@ -53,6 +58,7 @@ final class ThrottleRouteRequests
         $config = config('route-throttler', []);
         $definition = $this->definitions->resolve($throttlerName, $config);
         $host = RequestHost::fromRequest($request);
+        $resolvers = LimitValueResolver::forRequest($this->container, $request);
 
         $buckets = [];
 
@@ -61,16 +67,20 @@ final class ThrottleRouteRequests
                 throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->position} routes and response are not supported in this release unit.");
             }
 
-            if (! is_int($entry->maxAttempts)) {
-                throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->position} max_attempts is not supported in this release unit.");
+            $maxAttempts = $this->resolveMaxAttempts($entry, $request, $resolvers);
+
+            if ($maxAttempts instanceof MaxAttempts) {
+                continue;
             }
 
-            if (! is_int($entry->windowSeconds)) {
-                throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->position} window_seconds is not supported in this release unit.");
-            }
+            $windowSeconds = is_int($entry->windowSeconds)
+                ? $entry->windowSeconds
+                : $resolvers->windowSeconds($entry->windowSeconds, $request);
 
             $strategy = RateLimitKey::strategy($entry->key);
-            $identifier = RateLimitKey::identifier($entry->key, $request);
+            $identifier = RateLimitKey::isBuiltIn($entry->key)
+                ? RateLimitKey::identifier($entry->key, $request)
+                : $resolvers->key($entry->key, $request);
 
             $buckets[] = [
                 'key' => BucketKey::base(
@@ -80,8 +90,8 @@ final class ThrottleRouteRequests
                     keyStrategy: $strategy,
                     identifier: $identifier,
                 ),
-                'maxAttempts' => $entry->maxAttempts,
-                'windowSeconds' => $entry->windowSeconds,
+                'maxAttempts' => $maxAttempts,
+                'windowSeconds' => $windowSeconds,
             ];
         }
 
@@ -102,5 +112,14 @@ final class ThrottleRouteRequests
         }
 
         return $next($request);
+    }
+
+    private function resolveMaxAttempts(ThrottlerEntry $entry, Request $request, LimitValueResolver $resolvers): int|MaxAttempts
+    {
+        if (is_int($entry->maxAttempts) || $entry->maxAttempts instanceof MaxAttempts) {
+            return $entry->maxAttempts;
+        }
+
+        return $resolvers->maxAttempts($entry->maxAttempts, $request);
     }
 }

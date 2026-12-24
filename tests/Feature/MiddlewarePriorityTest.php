@@ -95,6 +95,27 @@ it('preserves application-defined placement before Authorize', function () {
         ->and(array_keys($priority, ThrottleRouteRequests::class, true))->toHaveCount(1);
 });
 
+it('preserves application-defined placement after Authorize', function () {
+    $app = TestApplication::boot(
+        resolvingCallback: function (FoundationApplication $app): void {
+            $app->afterResolving(HttpKernelContract::class, function ($kernel): void {
+                $kernel->addToMiddlewarePriorityAfter(Authorize::class, ThrottleRouteRequests::class);
+            });
+        },
+    );
+
+    $kernel = $app->make(HttpKernelContract::class);
+    $priority = $kernel->getMiddlewarePriority();
+    $index = array_search(ThrottleRouteRequests::class, $priority, true);
+    $authorizeIndex = array_search(Authorize::class, $priority, true);
+
+    expect($index)->toBeInt()
+        ->and($authorizeIndex)->toBeInt()
+        ->and($index)->toBe($authorizeIndex + 1)
+        ->and(array_keys($priority, ThrottleRouteRequests::class, true))->toHaveCount(1)
+        ->and($app->make(Router::class)->middlewarePriority)->toBe($priority);
+});
+
 it('appends the middleware when the anchor is absent from a custom priority list', function () {
     $app = TestApplication::boot(
         resolvingCallback: function (FoundationApplication $app): void {

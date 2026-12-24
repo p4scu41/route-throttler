@@ -38,6 +38,7 @@ final class ThrottleValueGate
         string $path,
         bool $allowRoutes = true,
         bool $requireSanctumAvailability = false,
+        bool $resolveContainerBindings = true,
     ): array {
         $normalized = [];
 
@@ -53,11 +54,11 @@ final class ThrottleValueGate
             }
 
             $normalized[$option] = match ($option) {
-                'key' => $this->normalizeKey($value, "{$path}.key", $requireSanctumAvailability),
-                'max_attempts' => $this->normalizeMaxAttempts($value, "{$path}.max_attempts"),
-                'window_seconds' => $this->normalizeWindowSeconds($value, "{$path}.window_seconds"),
-                'response' => $this->normalizeResponse($value, "{$path}.response"),
-                'routes' => $this->normalizeRoutes($value, "{$path}.routes", $requireSanctumAvailability),
+                'key' => $this->normalizeKey($value, "{$path}.key", $requireSanctumAvailability, $resolveContainerBindings),
+                'max_attempts' => $this->normalizeMaxAttempts($value, "{$path}.max_attempts", $resolveContainerBindings),
+                'window_seconds' => $this->normalizeWindowSeconds($value, "{$path}.window_seconds", $resolveContainerBindings),
+                'response' => $this->normalizeResponse($value, "{$path}.response", $resolveContainerBindings),
+                'routes' => $this->normalizeRoutes($value, "{$path}.routes", $requireSanctumAvailability, $resolveContainerBindings),
             };
         }
 
@@ -71,7 +72,7 @@ final class ThrottleValueGate
         }
     }
 
-    private function normalizeKey(mixed $value, string $path, bool $requireSanctumAvailability): string
+    private function normalizeKey(mixed $value, string $path, bool $requireSanctumAvailability, bool $resolveContainerBindings): string
     {
         if ($value instanceof MaxAttempts || $value instanceof Closure || ! is_string($value)) {
             throw new InvalidArgumentException("Invalid configuration at {$path}: key must be a built-in key strategy or a class/binding implementing ".KeyResolver::class.'.');
@@ -89,10 +90,10 @@ final class ThrottleValueGate
             throw new InvalidArgumentException("Invalid configuration at {$path}: [unlimited] is only valid for max_attempts.");
         }
 
-        return $this->normalizeCustomContract($value, KeyResolver::class, 'key', $path);
+        return $this->normalizeCustomContract($value, KeyResolver::class, 'key', $path, $resolveContainerBindings);
     }
 
-    private function normalizeMaxAttempts(mixed $value, string $path): int|MaxAttempts|string
+    private function normalizeMaxAttempts(mixed $value, string $path, bool $resolveContainerBindings): int|MaxAttempts|string
     {
         if ($value instanceof MaxAttempts) {
             return $value;
@@ -127,13 +128,13 @@ final class ThrottleValueGate
                 throw new InvalidArgumentException("Invalid configuration at {$path}: max_attempts must not be empty.");
             }
 
-            return $this->normalizeCustomContract($value, MaxAttemptsResolver::class, 'max_attempts', $path);
+            return $this->normalizeCustomContract($value, MaxAttemptsResolver::class, 'max_attempts', $path, $resolveContainerBindings);
         }
 
         throw new InvalidArgumentException("Invalid configuration at {$path}: max_attempts must be an integer, a positive integer string, [unlimited], MaxAttempts::Unlimited, or a class/binding implementing ".MaxAttemptsResolver::class.'.');
     }
 
-    private function normalizeWindowSeconds(mixed $value, string $path): int|string
+    private function normalizeWindowSeconds(mixed $value, string $path, bool $resolveContainerBindings): int|string
     {
         if ($value instanceof MaxAttempts) {
             throw new InvalidArgumentException("Invalid configuration at {$path}: [unlimited] is only valid for max_attempts.");
@@ -168,13 +169,13 @@ final class ThrottleValueGate
                 throw new InvalidArgumentException("Invalid configuration at {$path}: window_seconds must not be empty.");
             }
 
-            return $this->normalizeCustomContract($value, WindowSecondsResolver::class, 'window_seconds', $path);
+            return $this->normalizeCustomContract($value, WindowSecondsResolver::class, 'window_seconds', $path, $resolveContainerBindings);
         }
 
         throw new InvalidArgumentException("Invalid configuration at {$path}: window_seconds must be an integer, a positive integer string, or a class/binding implementing ".WindowSecondsResolver::class.'.');
     }
 
-    private function normalizeResponse(mixed $value, string $path): ?string
+    private function normalizeResponse(mixed $value, string $path, bool $resolveContainerBindings): ?string
     {
         if ($value === null) {
             return null;
@@ -196,13 +197,13 @@ final class ThrottleValueGate
             throw new InvalidArgumentException("Invalid configuration at {$path}: response must not be empty.");
         }
 
-        return $this->normalizeCustomContract($value, RateLimitResponse::class, 'response', $path);
+        return $this->normalizeCustomContract($value, RateLimitResponse::class, 'response', $path, $resolveContainerBindings);
     }
 
     /**
      * @return array<mixed, list<array<string, mixed>>>|string|null
      */
-    private function normalizeRoutes(mixed $value, string $path, bool $requireSanctumAvailability): array|string|null
+    private function normalizeRoutes(mixed $value, string $path, bool $requireSanctumAvailability, bool $resolveContainerBindings): array|string|null
     {
         if ($value === null) {
             return null;
@@ -213,7 +214,7 @@ final class ThrottleValueGate
         }
 
         if (is_array($value)) {
-            return $this->normalizeRoutesMap($value, $path, $requireSanctumAvailability);
+            return $this->normalizeRoutesMap($value, $path, $requireSanctumAvailability, $resolveContainerBindings);
         }
 
         if ($value instanceof Closure || ! is_string($value)) {
@@ -228,14 +229,14 @@ final class ThrottleValueGate
             throw new InvalidArgumentException("Invalid configuration at {$path}: routes must not be empty.");
         }
 
-        return $this->normalizeCustomContract($value, RoutesResolver::class, 'routes', $path);
+        return $this->normalizeCustomContract($value, RoutesResolver::class, 'routes', $path, $resolveContainerBindings);
     }
 
     /**
      * @param  array<mixed>  $routes
      * @return array<mixed, list<array<string, mixed>>>
      */
-    private function normalizeRoutesMap(array $routes, string $path, bool $requireSanctumAvailability): array
+    private function normalizeRoutesMap(array $routes, string $path, bool $requireSanctumAvailability, bool $resolveContainerBindings): array
     {
         $normalized = [];
 
@@ -254,6 +255,7 @@ final class ThrottleValueGate
                     "{$keyPath}.{$index}",
                     allowRoutes: false,
                     requireSanctumAvailability: $requireSanctumAvailability,
+                    resolveContainerBindings: $resolveContainerBindings,
                 );
             }
 
@@ -266,7 +268,7 @@ final class ThrottleValueGate
     /**
      * @param  class-string  $contract
      */
-    private function normalizeCustomContract(mixed $value, string $contract, string $option, string $path): string
+    private function normalizeCustomContract(mixed $value, string $contract, string $option, string $path, bool $resolveContainerBindings): string
     {
         if ($value instanceof Closure) {
             throw new InvalidArgumentException("Invalid configuration at {$path}: closure values are not supported.");
@@ -277,6 +279,10 @@ final class ThrottleValueGate
         }
 
         if ($this->container->bound($value)) {
+            if (! $resolveContainerBindings) {
+                return $value;
+            }
+
             try {
                 $resolved = $this->container->make($value);
             } catch (Throwable $exception) {
