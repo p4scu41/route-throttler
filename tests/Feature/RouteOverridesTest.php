@@ -67,6 +67,8 @@ beforeEach(function () {
 });
 
 it('matches a route-name override with precedence and uses a route-specific bucket with inherited values', function () {
+    $this->freezeTime();
+
     setRouteOverrideConfig([
         'named' => [
             'key' => 'user',
@@ -597,6 +599,8 @@ it('clears inherited custom responses with explicit null values in overrides and
 });
 
 it('inherits each override entry independently and requires all override entries to pass', function () {
+    $this->freezeTime();
+
     setRouteOverrideConfig([
         'multi-override' => [
             'max_attempts' => 5,
@@ -739,6 +743,8 @@ it('keeps base-plus-sub-index bucket indices stable across base entries and over
 });
 
 it('uses RoutesResolver override entries and memoizes the resolver result per request', function () {
+    $this->freezeTime();
+
     ConfigurableRoutesResolver::$entries = [
         ['max_attempts' => 1],
     ];

@@ -307,6 +307,8 @@ it('resolves container binding aliases and memoizes resolver construction per re
 });
 
 it('memoizes a resolver class shared by max attempts and window seconds options', function () {
+    $this->freezeTime();
+
     setLimitExtensionConfig([
         'dual-resolver' => [
             'max_attempts' => DualMaxAttemptsWindowSecondsResolver::class,
@@ -338,6 +340,8 @@ it('memoizes a resolver class shared by max attempts and window seconds options'
 });
 
 it('resolves custom resolvers inherited from defaults', function () {
+    $this->freezeTime();
+
     setLimitExtensionConfig(
         ['defaults-resolvers' => []],
         [
