@@ -12,11 +12,13 @@ use Illuminate\Http\Request;
 use InvalidArgumentException;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Support\DefinitionResolver;
+use P4scu41\RouteThrottler\Support\EffectiveLimitEntry;
 use P4scu41\RouteThrottler\Support\LimitValueResolver;
 use P4scu41\RouteThrottler\Support\MaxAttempts;
 use P4scu41\RouteThrottler\Support\RateLimitKey;
 use P4scu41\RouteThrottler\Support\RequestHost;
-use P4scu41\RouteThrottler\Support\ThrottlerEntry;
+use P4scu41\RouteThrottler\Support\RouteIdentity;
+use P4scu41\RouteThrottler\Support\RouteOverrideResolver;
 use Symfony\Component\HttpFoundation\Response;
 
 final class ThrottleRouteRequests
@@ -27,6 +29,7 @@ final class ThrottleRouteRequests
         private readonly DefinitionResolver $definitions,
         private readonly RateLimiter $limiter,
         private readonly Container $container,
+        private readonly RouteOverrideResolver $overrides,
     ) {}
 
     /**
@@ -59,12 +62,14 @@ final class ThrottleRouteRequests
         $definition = $this->definitions->resolve($throttlerName, $config);
         $host = RequestHost::fromRequest($request);
         $resolvers = LimitValueResolver::forRequest($this->container, $request);
+        $effectiveEntries = $this->overrides->resolve($definition, $request, $resolvers);
 
         $buckets = [];
+        $routeIdentity = null;
 
-        foreach ($definition->entries as $entry) {
-            if (! empty($entry->routes) || $entry->response !== null) {
-                throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->position} routes and response are not supported in this release unit.");
+        foreach ($effectiveEntries as $entry) {
+            if ($entry->response !== null) {
+                throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->bucketIndex} response is not supported in this release unit.");
             }
 
             $maxAttempts = $this->resolveMaxAttempts($entry, $request, $resolvers);
@@ -82,14 +87,29 @@ final class ThrottleRouteRequests
                 ? RateLimitKey::identifier($entry->key, $request)
                 : $resolvers->key($entry->key, $request);
 
-            $buckets[] = [
-                'key' => BucketKey::base(
+            if ($entry->isOverride) {
+                $routeIdentity ??= RouteIdentity::fromRequest($request);
+
+                $bucketKey = BucketKey::routeOverride(
                     throttler: $definition->name,
-                    bucketIndex: $entry->position,
+                    bucketIndex: $entry->bucketIndex,
+                    host: $host,
+                    routeIdentity: $routeIdentity,
+                    keyStrategy: $strategy,
+                    identifier: $identifier,
+                );
+            } else {
+                $bucketKey = BucketKey::base(
+                    throttler: $definition->name,
+                    bucketIndex: $entry->bucketIndex,
                     host: $host,
                     keyStrategy: $strategy,
                     identifier: $identifier,
-                ),
+                );
+            }
+
+            $buckets[] = [
+                'key' => $bucketKey,
                 'maxAttempts' => $maxAttempts,
                 'windowSeconds' => $windowSeconds,
             ];
@@ -114,7 +134,7 @@ final class ThrottleRouteRequests
         return $next($request);
     }
 
-    private function resolveMaxAttempts(ThrottlerEntry $entry, Request $request, LimitValueResolver $resolvers): int|MaxAttempts
+    private function resolveMaxAttempts(EffectiveLimitEntry $entry, Request $request, LimitValueResolver $resolvers): int|MaxAttempts
     {
         if (is_int($entry->maxAttempts) || $entry->maxAttempts instanceof MaxAttempts) {
             return $entry->maxAttempts;

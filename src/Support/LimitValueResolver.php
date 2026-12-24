@@ -9,7 +9,9 @@ use Illuminate\Http\Request;
 use InvalidArgumentException;
 use P4scu41\RouteThrottler\Contracts\KeyResolver;
 use P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver;
+use P4scu41\RouteThrottler\Contracts\RoutesResolver;
 use P4scu41\RouteThrottler\Contracts\WindowSecondsResolver;
+use Throwable;
 use UnexpectedValueException;
 
 final class LimitValueResolver
@@ -99,9 +101,59 @@ final class LimitValueResolver
         return $value;
     }
 
+    /**
+     * @return list<array<mixed>>
+     */
+    public function routes(string $configured, Request $request): array
+    {
+        $resolver = $this->instance($configured);
+
+        if (! $resolver instanceof RoutesResolver) {
+            throw new InvalidArgumentException("Invalid resolver [{$configured}]: must resolve to a RoutesResolver.");
+        }
+
+        $value = $this->result($configured, $resolver, $request);
+
+        if (! is_array($value) || ! array_is_list($value)) {
+            throw new UnexpectedValueException("RoutesResolver [{$configured}] must return a list of override entry arrays.");
+        }
+
+        $entries = [];
+
+        foreach ($value as $index => $entry) {
+            if (! is_array($entry)) {
+                throw new UnexpectedValueException("RoutesResolver [{$configured}] must return a list of override entry arrays; entry at index {$index} is not an array.");
+            }
+
+            $entries[] = $entry;
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Resolve a container binding returned by a resolver without re-instantiating it later.
+     */
+    public function validateBinding(string $configured, string $contract): void
+    {
+        if (! $this->container->bound($configured)) {
+            return;
+        }
+
+        try {
+            $resolver = $this->instance($configured);
+        } catch (Throwable $exception) {
+            throw new InvalidArgumentException("Invalid resolver [{$configured}]: unable to resolve for binding.", 0, $exception);
+        }
+
+        if (! $resolver instanceof $contract) {
+            throw new InvalidArgumentException("Invalid resolver [{$configured}]: must resolve to an object implementing {$contract}.");
+        }
+    }
+
     private function result(
         string $configured,
-        KeyResolver|MaxAttemptsResolver|WindowSecondsResolver $resolver,
+        KeyResolver|MaxAttemptsResolver|RoutesResolver|WindowSecondsResolver $resolver,
         Request $request,
     ): mixed {
         if (array_key_exists($configured, $this->results)) {

@@ -1,0 +1,147 @@
+<?php
+
+declare(strict_types=1);
+
+namespace P4scu41\RouteThrottler\Support;
+
+use Illuminate\Http\Request;
+use InvalidArgumentException;
+use P4scu41\RouteThrottler\Contracts\KeyResolver;
+use P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver;
+use P4scu41\RouteThrottler\Contracts\RateLimitResponse;
+use P4scu41\RouteThrottler\Contracts\WindowSecondsResolver;
+use UnexpectedValueException;
+
+final class RouteOverrideResolver
+{
+    private const array DYNAMIC_CONTRACTS = [
+        'key' => KeyResolver::class,
+        'max_attempts' => MaxAttemptsResolver::class,
+        'window_seconds' => WindowSecondsResolver::class,
+        'response' => RateLimitResponse::class,
+    ];
+
+    public function __construct(
+        private readonly RouteOverrideMatcher $matcher,
+        private readonly ThrottleValueGate $gate,
+    ) {}
+
+    /**
+     * @return list<EffectiveLimitEntry>
+     */
+    public function resolve(
+        ThrottlerDefinition $definition,
+        Request $request,
+        LimitValueResolver $resolvers,
+    ): array {
+        $effectiveEntries = [];
+
+        foreach ($definition->entries as $entry) {
+            $overrides = $this->overridesForEntry($entry, $request, $resolvers);
+
+            if ($overrides === null) {
+                $effectiveEntries[] = EffectiveLimitEntry::fromBase($entry);
+
+                continue;
+            }
+
+            $resolverName = is_string($entry->routes) ? $entry->routes : null;
+
+            foreach ($overrides as $subIndex => $override) {
+                $merged = array_replace([
+                    'key' => $entry->key,
+                    'max_attempts' => $entry->maxAttempts,
+                    'window_seconds' => $entry->windowSeconds,
+                    'response' => $entry->response,
+                ], $override);
+
+                try {
+                    if ($resolverName !== null) {
+                        $this->validateDynamicBindings($merged, $resolvers);
+                    }
+
+                    /** @var array{key: string, max_attempts: int|MaxAttempts|string, window_seconds: int|string, response: ?string} $effective */
+                    $effective = $this->gate->validateEntry(
+                        $merged,
+                        "route-throttler.throttlers.{$definition->name}.entry-{$entry->position}.override-{$subIndex}",
+                        allowRoutes: false,
+                        requireSanctumAvailability: $resolverName !== null,
+                        resolveContainerBindings: false,
+                    );
+                } catch (InvalidArgumentException $exception) {
+                    if ($resolverName === null) {
+                        throw $exception;
+                    }
+
+                    throw new UnexpectedValueException(
+                        "RoutesResolver [{$resolverName}] returned an invalid override entry at index {$subIndex}: {$exception->getMessage()}",
+                        0,
+                        $exception,
+                    );
+                }
+
+                $effectiveEntries[] = new EffectiveLimitEntry(
+                    bucketIndex: $entry->position.'.'.$subIndex,
+                    isOverride: true,
+                    key: $effective['key'],
+                    maxAttempts: $effective['max_attempts'],
+                    windowSeconds: $effective['window_seconds'],
+                    response: $effective['response'],
+                );
+            }
+        }
+
+        return $effectiveEntries;
+    }
+
+    /**
+     * @param  array<mixed>  $entry
+     */
+    private function validateDynamicBindings(array $entry, LimitValueResolver $resolvers): void
+    {
+        foreach (self::DYNAMIC_CONTRACTS as $option => $contract) {
+            if (! array_key_exists($option, $entry)) {
+                continue;
+            }
+
+            $value = $entry[$option];
+
+            if (! is_string($value) || $value === '' || $this->isBuiltIn($option, $value)) {
+                continue;
+            }
+
+            $resolvers->validateBinding($value, $contract);
+        }
+    }
+
+    private function isBuiltIn(string $option, string $value): bool
+    {
+        return match ($option) {
+            'key' => in_array($value, ['ip', 'user', 'sanctum'], true),
+            'max_attempts' => $value === 'unlimited' || preg_match('/^[1-9][0-9]*\z/', $value) === 1,
+            'window_seconds' => preg_match('/^[1-9][0-9]*\z/', $value) === 1,
+            default => false,
+        };
+    }
+
+    /**
+     * @return list<array<mixed>>|null
+     */
+    private function overridesForEntry(
+        ThrottlerEntry $entry,
+        Request $request,
+        LimitValueResolver $resolvers,
+    ): ?array {
+        if (is_array($entry->routes)) {
+            return $this->matcher->match($entry->routes, $request);
+        }
+
+        if (is_string($entry->routes)) {
+            $entries = $resolvers->routes($entry->routes, $request);
+
+            return $entries === [] ? null : $entries;
+        }
+
+        return null;
+    }
+}

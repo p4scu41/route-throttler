@@ -248,7 +248,7 @@ Static route override keys must use one of these forms and contain a non-empty r
 
 The key grammar is strict: route names may contain only ASCII letters, digits, underscores, hyphens, and dots; URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid. The root route URI `/` and method-qualified root routes are valid route components; the root method prefix uses uppercase ASCII letters, digits, and hyphens, so `GET_/`, `MKCOL_/`, and `M-SEARCH_/` are accepted while lowercase methods and punctuation are rejected. Single-segment URI components without `/` or `{` use the stricter literal form: ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots allowed only between non-empty runs and no `@`; therefore `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. URIs containing `/` or `{` use the broader segment form: segments may contain ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`, and may embed Laravel parameter placeholders such as `{user}` and `{user?}`, for example `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. In a domain-qualified key, the first colon separates the host from the route component; IPv6 literals must be bracketed. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 literals; two keys that normalize to the same key are invalid because they identify the same override. These syntax checks do not verify that a route or host is registered by the application.
 
-The URI is Laravel's matched route URI (for example `users/{user}`), without a leading slash. It includes any route group prefix: a route registered with `Route::prefix('parent')` has URI `parent/test2`, so its override key is `parent/test2`, not `test2`. The HTTP method is uppercase.
+The URI is Laravel's matched route URI (for example `users/{user}`), without a leading slash. It includes any route group prefix: a route registered with `Route::prefix('parent')` has URI `parent/test2`, so its override key is `parent/test2`, not `test2`. The HTTP method is uppercase. For `HEAD` requests, method-qualified matching tries `HEAD_uri` before `GET_uri` at both the domain-qualified and domain-agnostic levels, because Laravel registers `HEAD` alongside `GET` routes and runs the same handler. A `HEAD` request therefore uses a `GET_` override when no matching `HEAD_` override is configured.
 
 A key is domain-qualified when it starts with the current normalized request host followed by a colon. Domain-qualified keys are matched first; otherwise the whole key is matched as a domain-agnostic key. Domain matching is exact in this version; wildcard domains are a future consideration. For an IPv6 host, use the bracketed form, for example `[::1]:users`.
 
@@ -261,7 +261,7 @@ Matching precedence is:
 5. `METHOD_uri`;
 6. `uri`.
 
-Only the first matching key is used. If no key matches, the base definition is used.
+For `HEAD` requests, the two method-qualified positions try `HEAD_uri` before `GET_uri`, giving the order `domain:route name`, `domain:HEAD_uri`, `domain:GET_uri`, `domain:uri`, exact route name, `HEAD_uri`, `GET_uri`, `uri`. Only the first matching key is used. If no key matches, the base definition is used.
 
 For example:
 
@@ -432,11 +432,11 @@ Changing one base entry's override list therefore does not renumber another base
 
 A matched route override replaces its base entry for that route and uses a route-specific budget for that entry. In addition to the base scope, an override entry's bucket includes the matched route's identity:
 
-1. the route name, when the matched route has one;
-2. otherwise, `HTTP method + "|" + route URI`;
-3. if no route is available, `HTTP method + "|" + request path`.
+1. the route name, when the matched route has a non-empty name that does not contain `generated::` and does not end with `.` (Laravel's `route:cache` assigns names such as `generated::...`, prefixed generated names, and trailing-dot group prefix names such as `admin.` to unnamed routes; those names are ignored);
+2. otherwise, `HTTP method + "|" + route URI`, with `HEAD` canonicalized to `GET`;
+3. if no route is available, `HTTP method + "|" + request path`, with `HEAD` canonicalized to `GET`.
 
-The normalized request host remains a separate bucket component, so the same route override is isolated per host. Route identity keeps route-specific overrides from colliding: two different routes that both match overrides use separate buckets, even when their override lists contain identical values. An override does not consume or extend the base entry's shared budget on other routes. This applies to every matched override, including one that only changes `response`.
+Ignoring generated and trailing-dot names keeps route-override buckets stable across `route:cache` rebuilds and across servers that build independent route caches. Canonicalizing `HEAD` to `GET` matches Laravel's shared `GET`/`HEAD` route handler and lets `GET` and `HEAD` requests share one route-override budget. The normalized request host remains a separate bucket component, so the same route override is isolated per host. Route identity keeps route-specific overrides from colliding: two different routes that both match overrides use separate buckets, even when their override lists contain identical values. An override does not consume or extend the base entry's shared budget on other routes. This applies to every matched override, including one that only changes `response`.
 
 A domain-qualified override key applies only on its host; it does not make the bucket host-agnostic. Base entries never include route identity in their buckets.
 
@@ -1284,6 +1284,9 @@ Feature tests must cover at least:
 108. The same named throttler on `GET` and `POST` of the same URI shares a base bucket for the same identity on the same host.
 109. A domain-qualified override key does not apply on a different host, where the matching domain-agnostic key is used instead.
 110. Configured throttler names outside `^[A-Za-z0-9_-]+$` fail boot validation; invalid middleware parameters fail before the route handler runs.
+111. A `HEAD` request matches `HEAD_uri` before `GET_uri` at both domain-qualified and domain-agnostic levels, and uses a `GET_uri` override when no `HEAD_uri` override exists.
+112. A `HEAD` request on a `GET` route shares the `GET` route-override identity and budget for unnamed routes and requests without a matched route.
+113. Cached unnamed routes whose route-cache names contain `generated::` or end with `.` use canonical method and route URI as route identity, keeping buckets stable across route-cache rebuilds and independent server caches.
 
 Tests should use Pest and Orchestra Testbench, consistent with the repository. Use a controllable clock (for example `$this->travel()`) for window-expiry tests. Reset the rate limiter or use a fresh cache between tests to prevent leakage.
 
@@ -1298,7 +1301,7 @@ The package is complete when:
 - each named throttler can be one entry or a list of entries that must all pass;
 - `defaults` are inherited by throttler entries and route overrides, and a partially published `defaults` array is deep-merged with the package defaults;
 - an application `throttlers` array replaces the package `throttlers` array entirely;
-- route overrides are selected by domain-qualified route name, `METHOD_uri`, or URI, or by the domain-agnostic forms, with the documented precedence; domain-qualified hosts are normalized to lowercase during validation and keys that collide after normalization are rejected;
+- route overrides are selected by domain-qualified route name, `METHOD_uri`, or URI, or by the domain-agnostic forms, with the documented precedence; `HEAD` tries `HEAD_uri` before `GET_uri` at both levels; domain-qualified hosts are normalized to lowercase during validation and keys that collide after normalization are rejected;
 - route override URIs include route group prefixes, such as `parent/test2`;
 - `routes` supports a static map and a `RoutesResolver`, and accepts `null` on a base entry; `routes` in `defaults` or in an override entry is invalid even when null;
 - route overrides use stable bucket indices, so changing one override list does not renumber unrelated base-entry buckets;
@@ -1310,7 +1313,7 @@ The package is complete when:
 - a changed `WindowSecondsResolver` window does not rewrite an existing bucket's TTL; the new window applies after that bucket expires;
 - a named throttler's base entries define one shared budget per identity across every route and group on the same request host that applies the throttler without a matching route override, matching Laravel's named rate limiters within that host;
 - the named throttler, stable bucket index, and normalized request host are part of the cache key, and key components are serialized unambiguously before hashing;
-- route-override buckets additionally use route identity, which is the route name when available, otherwise HTTP method and route URI;
+- route-override buckets additionally use route identity, which is the stable route name when available (ignoring route-cache generated names containing `generated::` and trailing-dot group names), otherwise canonicalized HTTP method (`HEAD` as `GET`) and route URI, or request path when no route is available;
 - IP and authenticated-user keys behave as specified, including the guest fallback;
 - `key = sanctum` isolates persisted Sanctum access tokens and falls back to the authenticated user or the guest IP as specified;
 - `laravel/sanctum` is optional and is required only when a definition uses `key = sanctum`; applications without it boot normally otherwise;

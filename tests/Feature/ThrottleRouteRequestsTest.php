@@ -9,7 +9,6 @@ use Illuminate\Support\Facades\Route;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\ThrowingCacheStore;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRateLimitResponse;
-use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRoutesResolver;
 
 function setRouteThrottlerRuntimeConfig(array $throttlers, array $defaults = []): void
 {
@@ -257,9 +256,11 @@ it('shares one base bucket across routes, route groups, and GET/POST on the same
     expect($limiter->attempts($key))->toBe(4);
 });
 
-it('rejects unsupported routes and response values at request time', function (array $entry) {
+it('rejects unsupported custom response values at request time', function () {
     setRouteThrottlerRuntimeConfig([
-        'unsupported' => $entry,
+        'unsupported' => [
+            'response' => TracksCallsRateLimitResponse::class,
+        ],
     ]);
 
     Route::get('/unsupported', fn () => 'ok')->middleware('route-throttler:unsupported');
@@ -270,13 +271,9 @@ it('rejects unsupported routes and response values at request time', function (a
     expect(fn () => $this->get('http://example.test/unsupported'))
         ->toThrow(
             InvalidArgumentException::class,
-            'Throttler [unsupported] entry 1 routes and response are not supported in this release unit.',
+            'Throttler [unsupported] entry 1 response is not supported in this release unit.',
         );
-})->with([
-    'routes map' => [['routes' => ['users' => [['max_attempts' => 1]]]]],
-    'routes resolver' => [['routes' => TracksCallsRoutesResolver::class]],
-    'response class' => [['response' => TracksCallsRateLimitResponse::class]],
-]);
+});
 
 it('accepts explicit null routes and response values on base entries', function () {
     setRouteThrottlerRuntimeConfig([

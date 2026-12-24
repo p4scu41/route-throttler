@@ -465,22 +465,22 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 19: Route Override Matching and Precedence
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A throttler's static `routes` map selects the single most specific matching override key using domain-qualified-first matching precedence, group-prefixed route URIs, and exact normalized host matching.
 - **Requirements:**
   - Match route override keys by route name, `METHOD_uri`, URI only, and domain-qualified forms.
   - The URI is Laravel's matched route URI without a leading slash and includes route group prefixes (for example `parent/test2`, not `test2`).
-  - HTTP methods in `METHOD_uri` keys are uppercase.
+  - HTTP methods in `METHOD_uri` keys are uppercase. For `HEAD` requests, method-qualified matching tries `HEAD_uri` before `GET_uri` at both domain-qualified and domain-agnostic levels, matching Laravel's shared `GET`/`HEAD` route handler.
   - A key is domain-qualified when it starts with the current normalized request host followed by `:`; domain matching is exact in this version, with no wildcard or pattern-based route keys or domain patterns such as `*.example.com:users`.
-  - Domain-qualified keys are matched before domain-agnostic keys, with precedence: `domain:route name`, `domain:METHOD_uri`, `domain:uri`, exact route name, `METHOD_uri`, `uri`.
+  - Domain-qualified keys are matched before domain-agnostic keys, with precedence: `domain:route name`, `domain:METHOD_uri`, `domain:uri`, exact route name, `METHOD_uri`, `uri`; for `HEAD` requests that expands to `domain:route name`, `domain:HEAD_uri`, `domain:GET_uri`, `domain:uri`, exact route name, `HEAD_uri`, `GET_uri`, `uri`.
   - For an IPv6 host, use the bracketed form, for example `[::1]:users`.
   - Only the first matching key is used; if no key matches, the base definition is used.
   - A domain-qualified override key applies only on its host; on a different host, the matching domain-agnostic key is used instead if present.
   - Matching consumes valid static keys from Feature 5; actual middleware replacement and runtime application are completed in Feature 20.
 - **Testing Requirements:**
   - Unit-test the matcher for route-name, `METHOD_uri`, URI-only, and domain-qualified keys.
-  - Verify matching precedence among all six key forms, group-prefixed route URIs, exact host matching including bracket-form IPv6 hosts, and domain-qualified fallback to domain-agnostic keys on other hosts.
-  - End-to-end cases 19–23, 97–98, and 109 are verified in Feature 20 once matched overrides are applied to requests.
+  - Verify matching precedence among all six key forms, `HEAD_uri` before `GET_uri` fallback for `HEAD` requests at both levels, group-prefixed route URIs, exact host matching including bracket-form IPv6 hosts, and domain-qualified fallback to domain-agnostic keys on other hosts.
+  - Cover `HEAD` fallback and `HEAD_` precedence (cases 111–112) in matcher unit tests and Feature 20 route-override tests. End-to-end cases 19–23, 97–98, 109, and 111–112 are verified in Feature 20 once matched overrides are applied to requests.
 - **Acceptance criteria:**
   - The matcher selects the documented most-specific key using domain-qualified-first precedence and group-prefixed route URIs.
   - Exact normalized host matching applies, including bracketed IPv6 hosts, and no match falls back to the base definition.
@@ -488,7 +488,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 20: Route Override Replacement, Inheritance, and Effective Order
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A matched route override list replaces its base entry in place and every override entry inherits unspecified values from its parent base entry. Explicit nulls count as defined values, and effective order governs ties and bucket indices.
 - **Requirements:**
   - Route overrides are resolved independently for each base definition.
@@ -503,8 +503,8 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Ties across base and override entries follow the in-place effective order.
   - Static route override values are validated by Feature 5; runtime merged entries are passed through the validation gate.
 - **Testing Requirements:**
-  - Cover test cases 19–25, 52, 82 (resolved explicit-null behavior), 97–98, 104, and 109 from `spec.md` section 17.
-  - Verify matching by route name, `METHOD_uri`, URI only, and domain-qualified keys end to end, including group-prefixed URIs and cross-host fallback.
+  - Cover test cases 19–25, 52, 82 (resolved explicit-null behavior), 97–98, 104, 109, and 111–112 from `spec.md` section 17.
+  - Verify matching by route name, `METHOD_uri`, URI only, and domain-qualified keys end to end, including group-prefixed URIs, cross-host fallback, `HEAD` requests falling back to `GET_` overrides, and `HEAD_` precedence over `GET_`.
   - Verify replacement rather than addition, per-entry inheritance from the parent base entry, route override unlimited entries, and explicit null behavior at inheritance levels.
   - Verify effective order and unit-level tie ordering across base and override entries; blocked tie/header behavior (case 86) is verified in Feature 23, route-override bucket indices (case 80) in Feature 21, and end-to-end default exception fallback for case 82 in Feature 27.
 - **Acceptance criteria:**
@@ -513,14 +513,15 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 21: Stable Bucket Indices, Route-Override Bucket Scope, and Cache Key Encoding
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Bucket indices remain stable across unrelated configuration changes, matched route overrides use route-specific buckets, and bucket keys hash an unambiguous serialization without leaking raw identities.
 - **Requirements:**
   - Stable bucket indices: a base entry uses its 1-based position in the throttler list (`1`, `2`, …); an override entry uses its parent base position plus zero-based sub-index (`1.0`, `1.1`, …).
   - Implementation code and tests treat the bucket index as an opaque stable token, not an integer.
   - Changing one base entry's override list does not renumber another base entry's buckets or other override lists.
   - A matched route override replaces its base entry and uses a route-specific bucket for that entry, including a response-only override.
-  - Route-override bucket identity: the route name when the matched route has one; otherwise `HTTP method + "|" + route URI`; if no route is available, `HTTP method + "|" + request path`.
+  - Route-override bucket identity: the stable route name when the matched route has a non-empty name that does not contain `generated::` and does not end with `.`; otherwise `HTTP method + "|" + route URI`; if no route is available, `HTTP method + "|" + request path`. Canonicalize `HEAD` to `GET` in route identity.
+  - Ignore route-cache generated names containing `generated::` and trailing-dot group prefix names such as `admin.` so cached unnamed routes keep stable URI-based route identities across cache rebuilds and independent server caches.
   - The normalized request host remains a separate bucket component so the same route override is isolated per host.
   - Two different routes that both match overrides use separate buckets even when their override values are identical.
   - An override does not consume or extend the base entry's shared budget on other routes.
@@ -530,18 +531,18 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - `encode()` must be an unambiguous serialization of the component list, for example `json_encode()` or a length-prefixed sequence; never concatenate components with a raw separator before hashing.
   - Buckets must not leak raw IP addresses or user identifiers into cache keys; hash the composed signature.
 - **Testing Requirements:**
-  - Cover test cases 41–43, 80, 89–91, and 103 from `spec.md` section 17.
+  - Cover test cases 41–43, 80, 89–91, 103, and 112–113 from `spec.md` section 17.
   - Verify named throttler and stable bucket index are included in base and override buckets.
-  - Verify named and unnamed route override identity, response-only override buckets, separate buckets for different routes and hosts, and that overrides do not consume base shared budgets.
+  - Verify named and unnamed route override identity, `HEAD` sharing the `GET` identity, cached unnamed route names (`generated::...`, prefixed generated names, and trailing-dot group prefix names) falling back to route URI identity, response-only override buckets, separate buckets for different routes and hosts, and that overrides do not consume base shared budgets.
   - Verify changing one override list does not renumber unrelated base-entry buckets, and cache keys do not contain raw identities or IPs.
 - **Acceptance criteria:**
   - The named throttler, stable bucket index, and normalized request host are part of the cache key, and components are serialized unambiguously before hashing.
-  - Route-override buckets additionally use route identity and do not consume base shared budgets.
+  - Route-override buckets additionally use stable route identity (canonicalizing `HEAD` to `GET` and ignoring route-cache generated and trailing-dot names) and do not consume base shared budgets.
   - Base buckets never include route identity, and raw IP addresses or user identifiers are not leaked into cache keys.
 
 ### Feature 22: Routes Resolver Extension
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A base entry's `routes` value may be a class or container binding implementing `RoutesResolver`, which returns the override entries for the current request instead of a static map.
 - **Requirements:**
   - Contract `P4scu41\RouteThrottler\Contracts\RoutesResolver` is provided by Feature 2 with `resolve(Request $request): array`.

@@ -16,6 +16,17 @@ final class BucketKey
         return self::hash([$throttler, $bucketIndex, $host, $keyStrategy, $identifier]);
     }
 
+    public static function routeOverride(
+        string $throttler,
+        int|string $bucketIndex,
+        string $host,
+        string $routeIdentity,
+        string $keyStrategy,
+        string $identifier,
+    ): string {
+        return self::hash([$throttler, $bucketIndex, $host, $routeIdentity, $keyStrategy, $identifier]);
+    }
+
     /**
      * @param  list<int|string>  $components
      */
