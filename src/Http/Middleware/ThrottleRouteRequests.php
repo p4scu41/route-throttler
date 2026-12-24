@@ -16,6 +16,7 @@ use P4scu41\RouteThrottler\Support\EffectiveLimitEntry;
 use P4scu41\RouteThrottler\Support\LimitValueResolver;
 use P4scu41\RouteThrottler\Support\MaxAttempts;
 use P4scu41\RouteThrottler\Support\RateLimitKey;
+use P4scu41\RouteThrottler\Support\RateLimitSelector;
 use P4scu41\RouteThrottler\Support\RequestHost;
 use P4scu41\RouteThrottler\Support\RouteIdentity;
 use P4scu41\RouteThrottler\Support\RouteOverrideResolver;
@@ -30,6 +31,7 @@ final class ThrottleRouteRequests
         private readonly RateLimiter $limiter,
         private readonly Container $container,
         private readonly RouteOverrideResolver $overrides,
+        private readonly RateLimitSelector $selector,
     ) {}
 
     /**
@@ -115,23 +117,76 @@ final class ThrottleRouteRequests
             ];
         }
 
-        $exceeded = false;
+        $exceededBuckets = [];
 
         foreach ($buckets as $bucket) {
             if ($this->limiter->tooManyAttempts($bucket['key'], $bucket['maxAttempts'])) {
-                $exceeded = true;
+                $exceededBuckets[] = $bucket;
             }
         }
 
-        if ($exceeded) {
-            throw new ThrottleRequestsException('Too Many Attempts.');
+        if ($exceededBuckets !== []) {
+            $selection = $this->selector->select($exceededBuckets, $this->limiter);
+
+            throw new ThrottleRequestsException('Too Many Attempts.', null, [
+                'X-RateLimit-Limit' => (string) $selection->maxAttempts,
+                'X-RateLimit-Remaining' => '0',
+                'Retry-After' => (string) $selection->retryAfter,
+                'X-RateLimit-Reset' => (string) $selection->resetAt,
+            ]);
         }
 
         foreach ($buckets as $bucket) {
             $this->limiter->hit($bucket['key'], $bucket['windowSeconds']);
         }
 
-        return $next($request);
+        $response = $next($request);
+
+        if ($buckets !== []) {
+            $this->applyAllowedRateLimitHeaders($response, $buckets);
+        }
+
+        return $response;
+    }
+
+    /**
+     * @param  non-empty-list<array{key: string, maxAttempts: int, windowSeconds: int}>  $buckets
+     */
+    private function applyAllowedRateLimitHeaders(Response $response, array $buckets): void
+    {
+        $first = $buckets[0];
+        $maxAttempts = $first['maxAttempts'];
+        $remaining = $this->limiter->remaining($first['key'], $maxAttempts);
+
+        foreach (array_slice($buckets, 1) as $bucket) {
+            $candidateRemaining = $this->limiter->remaining($bucket['key'], $bucket['maxAttempts']);
+
+            if ($candidateRemaining < $remaining) {
+                $remaining = $candidateRemaining;
+                $maxAttempts = $bucket['maxAttempts'];
+            }
+        }
+
+        $headers = $response->headers;
+
+        if (
+            $headers->has('X-RateLimit-Limit')
+            && $headers->has('X-RateLimit-Remaining')
+            && $headers->has('X-RateLimit-Reset')
+        ) {
+            $upstreamRemaining = $headers->get('X-RateLimit-Remaining');
+
+            if (
+                is_string($upstreamRemaining)
+                && preg_match('/^[0-9]+\z/', $upstreamRemaining) === 1
+                && (int) $upstreamRemaining < $remaining
+            ) {
+                return;
+            }
+        }
+
+        $headers->set('X-RateLimit-Limit', (string) $maxAttempts);
+        $headers->set('X-RateLimit-Remaining', (string) $remaining);
     }
 
     private function resolveMaxAttempts(EffectiveLimitEntry $entry, Request $request, LimitValueResolver $resolvers): int|MaxAttempts

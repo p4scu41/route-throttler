@@ -1,6 +1,6 @@
 # Route Throttler — Features
 
-This document extracts the core features described in `spec.md`, ordered for sequential implementation. Each feature lists its current implementation status (`Pending`, `InProgress`, or `Done`), requirements, testing requirements, and acceptance criteria. PR 1 features are `Done`; features in later PRs remain `Pending` until implemented.
+This document extracts the core features described in `spec.md`, ordered for sequential implementation. Each feature lists its current implementation status (`Pending`, `InProgress`, or `Done`), requirements, testing requirements, and acceptance criteria. Features delivered by completed PRs are `Done`; features in later PRs remain `Pending` until implemented.
 
 ## Implementation order and dependency notes
 
@@ -571,7 +571,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 23: Multi-Limit Blocking Entry and Retry-After Selection
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** When multiple active limits are exceeded, the throttling flow selects the first exceeded entry in effective order as the blocking entry and calculates `Retry-After` from the longest remaining lockout across all exceeded entries.
 - **Requirements:**
   - Calculate `availableIn` for every exceeded entry when any active limit is exceeded.
@@ -590,7 +590,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 24: Request-Time Validation Integration
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Request-time validation combines the middleware parameter checks, route override matching, dynamic resolver return validation, route resolver output validation, and Sanctum availability checks implemented by earlier features.
 - **Requirements:**
   - Verify the request-time checks in `spec.md` section 13.3 are enforced using the components already delivered: verify the middleware name as present/defined/matching `^[A-Za-z0-9_-]+$` (Feature 6); reject extra parameters (Feature 6); skip already-processed throttler names (Feature 29); resolve and merge route overrides and `RoutesResolver` results including domain-qualified keys (Features 19–22); resolve non-empty `sanctum` identifiers through fallback (Feature 15).
@@ -611,7 +611,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 25: Allowed Request Rate-Limit Headers and Upstream Preservation
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Allowed responses are returned unchanged with package rate-limit headers, except that a complete stricter upstream rate-limit header set is preserved.
 - **Requirements:**
   - Return the allowed response unchanged with `X-RateLimit-Limit` and `X-RateLimit-Remaining` added.
@@ -633,7 +633,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 26: Blocked Request Default Response and Headers
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** By default, rejected requests throw Laravel's `ThrottleRequestsException` with standard `429 Too Many Attempts` behavior and rate-limit headers, with no custom error envelope.
 - **Requirements:**
   - By default throw `Illuminate\Http\Exceptions\ThrottleRequestsException`, letting Laravel render the standard `429 Too Many Attempts` response for HTML and JSON clients.

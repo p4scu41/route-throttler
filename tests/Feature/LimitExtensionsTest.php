@@ -394,6 +394,44 @@ it('rejects invalid resolver return values with UnexpectedValueException naming 
     'window seconds below one' => ['window_seconds', InvalidWindowSecondsResolver::class],
 ]);
 
+it('validates every resolver before checking or incrementing any active entry', function () {
+    setLimitExtensionConfig([
+        'prevalidate-resolvers' => [
+            [
+                'max_attempts' => 1,
+                'window_seconds' => 60,
+            ],
+            [
+                'max_attempts' => 5,
+                'key' => EmptyKeyResolver::class,
+            ],
+        ],
+    ]);
+
+    $handlerCalls = 0;
+
+    Route::get('/prevalidate-resolvers', function () use (&$handlerCalls) {
+        $handlerCalls++;
+
+        return 'ok';
+    })->middleware('route-throttler:prevalidate-resolvers');
+
+    $ip = '203.0.113.217';
+    $firstKey = limitExtensionBucketKey('prevalidate-resolvers', 'ip', $ip, 1);
+    $limiter = app(RateLimiterInstance::class);
+    $limiter->hit($firstKey, 60);
+
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    $this->withoutExceptionHandling();
+
+    expect(fn () => $this->get('http://example.test/prevalidate-resolvers'))
+        ->toThrow(UnexpectedValueException::class, EmptyKeyResolver::class);
+
+    expect($handlerCalls)->toBe(0)
+        ->and($limiter->attempts($firstKey))->toBe(1)
+        ->and($limiter->attempts(limitExtensionBucketKey('prevalidate-resolvers', 'ip', $ip, 2)))->toBe(0);
+});
+
 it('propagates custom resolver exceptions unchanged', function (string $option, string $resolverClass) {
     $failure = new RuntimeException("{$option} resolver failure");
     $resolverClass::$failure = $failure;
