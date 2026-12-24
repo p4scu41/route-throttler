@@ -240,6 +240,39 @@ it('falls back to the client IP for guests when key is sanctum', function () {
         ->and($limiter->attempts(identityBucketKey('sanctum-guest', 'sanctum', 'ip:203.0.113.71')))->toBe(1);
 });
 
+it('falls back to the client IP when an authenticated user has no identifier', function () {
+    setIdentityRuntimeConfig([
+        'missing-user-id' => ['key' => 'user', 'max_attempts' => 1],
+        'missing-sanctum-id' => ['key' => 'sanctum', 'max_attempts' => 1],
+    ]);
+
+    Route::get('/missing-user-id', fn () => 'ok')->middleware('route-throttler:missing-user-id');
+    Route::get('/missing-sanctum-id', fn () => 'ok')->middleware('route-throttler:missing-sanctum-id');
+
+    $this->actingAs(new User);
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.90']);
+    $this->get('http://example.test/missing-user-id')->assertOk();
+    $this->get('http://example.test/missing-user-id')->assertStatus(429);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.91']);
+    $this->get('http://example.test/missing-user-id')->assertOk();
+
+    $this->actingAs(new SanctumUser, 'sanctum');
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.92']);
+    $this->get('http://example.test/missing-sanctum-id')->assertOk();
+    $this->get('http://example.test/missing-sanctum-id')->assertStatus(429);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.93']);
+    $this->get('http://example.test/missing-sanctum-id')->assertOk();
+
+    $limiter = app(RateLimiterInstance::class);
+
+    expect($limiter->attempts(identityBucketKey('missing-user-id', 'user', '203.0.113.90')))->toBe(1)
+        ->and($limiter->attempts(identityBucketKey('missing-user-id', 'user', '203.0.113.91')))->toBe(1)
+        ->and($limiter->attempts(identityBucketKey('missing-sanctum-id', 'sanctum', 'ip:203.0.113.92')))->toBe(1)
+        ->and($limiter->attempts(identityBucketKey('missing-sanctum-id', 'sanctum', 'ip:203.0.113.93')))->toBe(1);
+});
+
 it('runs auth:sanctum before key sanctum even when route-throttler is listed first', function () {
     setIdentityRuntimeConfig([
         'sanctum-auth-order' => ['key' => 'sanctum', 'max_attempts' => 1],

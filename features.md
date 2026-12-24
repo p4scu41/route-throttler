@@ -359,7 +359,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 - **Requirements:**
   - Recognized built-in key value `user`.
   - Use `$request->user()?->getAuthIdentifier()` cast to a string.
-  - If no authenticated user is available, fall back to `$request->ip()`.
+  - If no authenticated user is available, or the identifier is `null` or an empty string, fall back to `$request->ip()`.
   - The IP fallback prevents guests from being unthrottled and avoids a 500 error when the middleware is placed before authentication middleware.
   - The default middleware priority placement after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` (Feature 13) ensures authentication normally runs first even when `route-throttler` is listed before `auth`; the fallback still applies to guests and applications overriding priority placement.
 - **Testing Requirements:**
@@ -376,7 +376,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 - **Description:** The built-in `key = sanctum` strategy identifies persisted Sanctum access tokens, authenticated users without persisted tokens, and guest IPs through a prefixed fallback chain, while keeping `laravel/sanctum` optional.
 - **Requirements:**
   - Recognized built-in key value `sanctum`, recognized before class/binding resolution.
-  - Resolve identifiers in order: persisted access token with a non-empty primary key → `token:{id}`; authenticated user without a persisted token (for example Sanctum's `TransientToken` or a user that does not expose `currentAccessToken()`) → `user:{auth identifier}`; guest → `ip:{ip}`.
+  - Resolve identifiers in order: persisted access token with a non-empty primary key → `token:{id}`; authenticated user without a persisted token (for example Sanctum's `TransientToken` or a user that does not expose `currentAccessToken()`) with a non-empty auth identifier → `user:{auth identifier}`; guest or missing/empty auth identifier → `ip:{ip}`.
   - Use only the token's primary key; never read, store, or include the plaintext bearer token, its hash, or its abilities in the bucket.
   - The resolved key strategy remains `sanctum` for all three cases; identifier prefixes prevent collisions.
   - Resolve the user through `$request->user()`; call `currentAccessToken()` only when the user object exposes it; read the token key through `getKey()` when the method exists; treat a null or empty key as no persisted token; cast token key and user identifier to strings.

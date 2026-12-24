@@ -39,12 +39,9 @@ final class RateLimitKey
     private static function userIdentifier(Request $request): string
     {
         $user = $request->user();
+        $identifier = $user === null ? null : self::authIdentifier($user);
 
-        if ($user === null) {
-            return (string) $request->ip();
-        }
-
-        return (string) $user->getAuthIdentifier();
+        return $identifier ?? (string) $request->ip();
     }
 
     private static function sanctumIdentifier(Request $request): string
@@ -73,6 +70,29 @@ final class RateLimitKey
             }
         }
 
-        return 'user:'.(string) $user->getAuthIdentifier();
+        $identifier = self::authIdentifier($user);
+
+        if ($identifier === null) {
+            return 'ip:'.(string) $request->ip();
+        }
+
+        return 'user:'.$identifier;
+    }
+
+    private static function authIdentifier(mixed $user): ?string
+    {
+        if (! is_object($user) || ! is_callable([$user, 'getAuthIdentifier'])) {
+            return null;
+        }
+
+        $identifier = call_user_func([$user, 'getAuthIdentifier']);
+
+        if ($identifier === null) {
+            return null;
+        }
+
+        $identifier = (string) $identifier;
+
+        return $identifier === '' ? null : $identifier;
     }
 }

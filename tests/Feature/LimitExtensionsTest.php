@@ -12,6 +12,7 @@ use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Support\MaxAttempts;
 use P4scu41\RouteThrottler\Tests\Fixtures\AuthorizationDependentKeyResolver;
+use P4scu41\RouteThrottler\Tests\Fixtures\DualMaxAttemptsWindowSecondsResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\EmptyKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\InjectedKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\InvalidMaxAttemptsResolver;
@@ -59,6 +60,8 @@ beforeEach(function () {
     TracksCallsWindowSecondsResolver::$calls = 0;
     TracksCallsWindowSecondsResolver::$constructed = 0;
     UnlimitedMaxAttemptsResolver::$calls = 0;
+    DualMaxAttemptsWindowSecondsResolver::$calls = 0;
+    DualMaxAttemptsWindowSecondsResolver::$constructed = 0;
 });
 
 it('skips unlimited entries entirely without creating buckets or calling value resolvers', function () {
@@ -301,6 +304,70 @@ it('resolves container binding aliases and memoizes resolver construction per re
         ->and(TracksCallsMaxAttemptsResolver::$calls)->toBe(1)
         ->and(TracksCallsWindowSecondsResolver::$constructed)->toBe(1)
         ->and(TracksCallsWindowSecondsResolver::$calls)->toBe(1);
+});
+
+it('memoizes a resolver class shared by max attempts and window seconds options', function () {
+    setLimitExtensionConfig([
+        'dual-resolver' => [
+            'max_attempts' => DualMaxAttemptsWindowSecondsResolver::class,
+            'window_seconds' => DualMaxAttemptsWindowSecondsResolver::class,
+        ],
+    ]);
+
+    Route::get('/dual-resolver', fn () => 'ok')->middleware('route-throttler:dual-resolver');
+
+    $ip = '203.0.113.215';
+    $url = 'http://example.test/dual-resolver';
+    $key = limitExtensionBucketKey('dual-resolver', 'ip', $ip);
+    $limiter = app(RateLimiterInstance::class);
+
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    $this->get($url)->assertOk();
+
+    expect(DualMaxAttemptsWindowSecondsResolver::$constructed)->toBe(1)
+        ->and(DualMaxAttemptsWindowSecondsResolver::$calls)->toBe(1)
+        ->and($limiter->attempts($key))->toBe(1)
+        ->and($limiter->availableIn($key))->toBe(1);
+
+    $this->get($url)->assertStatus(429);
+
+    $this->travel(1)->seconds();
+    $this->get($url)->assertOk();
+
+    expect(DualMaxAttemptsWindowSecondsResolver::$calls)->toBe(3);
+});
+
+it('resolves custom resolvers inherited from defaults', function () {
+    setLimitExtensionConfig(
+        ['defaults-resolvers' => []],
+        [
+            'key' => TracksCallsKeyResolver::class,
+            'max_attempts' => TracksCallsMaxAttemptsResolver::class,
+            'window_seconds' => TracksCallsWindowSecondsResolver::class,
+        ],
+    );
+
+    Route::get('/defaults-resolvers', fn () => 'ok')->middleware('route-throttler:defaults-resolvers');
+
+    $ip = '203.0.113.216';
+    $key = limitExtensionBucketKey(
+        'defaults-resolvers',
+        'custom:'.TracksCallsKeyResolver::class,
+        'custom-key',
+    );
+    $limiter = app(RateLimiterInstance::class);
+
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    $this->get('http://example.test/defaults-resolvers')->assertOk();
+
+    expect(TracksCallsKeyResolver::$constructed)->toBe(1)
+        ->and(TracksCallsKeyResolver::$calls)->toBe(1)
+        ->and(TracksCallsMaxAttemptsResolver::$constructed)->toBe(1)
+        ->and(TracksCallsMaxAttemptsResolver::$calls)->toBe(1)
+        ->and(TracksCallsWindowSecondsResolver::$constructed)->toBe(1)
+        ->and(TracksCallsWindowSecondsResolver::$calls)->toBe(1)
+        ->and($limiter->attempts($key))->toBe(1)
+        ->and($limiter->availableIn($key))->toBe(60);
 });
 
 it('rejects invalid resolver return values with UnexpectedValueException naming the resolver', function (string $option, string $resolver) {

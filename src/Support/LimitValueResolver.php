@@ -22,19 +22,9 @@ final class LimitValueResolver
     private array $instances = [];
 
     /**
-     * @var array<string, string>
+     * @var array<string, mixed>
      */
-    private array $keys = [];
-
-    /**
-     * @var array<string, int|MaxAttempts>
-     */
-    private array $maxAttempts = [];
-
-    /**
-     * @var array<string, int>
-     */
-    private array $windowSeconds = [];
+    private array $results = [];
 
     public function __construct(
         private readonly Container $container,
@@ -56,69 +46,69 @@ final class LimitValueResolver
 
     public function key(string $configured, Request $request): string
     {
-        if (array_key_exists($configured, $this->keys)) {
-            return $this->keys[$configured];
-        }
-
         $resolver = $this->instance($configured);
 
         if (! $resolver instanceof KeyResolver) {
             throw new InvalidArgumentException("Invalid resolver [{$configured}]: must resolve to a KeyResolver.");
         }
 
-        $value = $resolver->resolve($request);
+        $value = $this->result($configured, $resolver, $request);
 
-        if ($value === '') {
+        if (! is_string($value) || $value === '') {
             throw new UnexpectedValueException("KeyResolver [{$configured}] must return a non-empty string.");
         }
 
-        return $this->keys[$configured] = $value;
+        return $value;
     }
 
     public function maxAttempts(string $configured, Request $request): int|MaxAttempts
     {
-        if (array_key_exists($configured, $this->maxAttempts)) {
-            return $this->maxAttempts[$configured];
-        }
-
         $resolver = $this->instance($configured);
 
         if (! $resolver instanceof MaxAttemptsResolver) {
             throw new InvalidArgumentException("Invalid resolver [{$configured}]: must resolve to a MaxAttemptsResolver.");
         }
 
-        $value = $resolver->resolve($request);
+        $value = $this->result($configured, $resolver, $request);
 
         if ($value instanceof MaxAttempts) {
-            return $this->maxAttempts[$configured] = $value;
+            return $value;
         }
 
-        if ($value < 1) {
+        if (! is_int($value) || $value < 1) {
             throw new UnexpectedValueException("MaxAttemptsResolver [{$configured}] must return an integer greater than or equal to 1 or MaxAttempts::Unlimited.");
         }
 
-        return $this->maxAttempts[$configured] = $value;
+        return $value;
     }
 
     public function windowSeconds(string $configured, Request $request): int
     {
-        if (array_key_exists($configured, $this->windowSeconds)) {
-            return $this->windowSeconds[$configured];
-        }
-
         $resolver = $this->instance($configured);
 
         if (! $resolver instanceof WindowSecondsResolver) {
             throw new InvalidArgumentException("Invalid resolver [{$configured}]: must resolve to a WindowSecondsResolver.");
         }
 
-        $value = $resolver->resolve($request);
+        $value = $this->result($configured, $resolver, $request);
 
-        if ($value < 1) {
+        if (! is_int($value) || $value < 1) {
             throw new UnexpectedValueException("WindowSecondsResolver [{$configured}] must return an integer greater than or equal to 1.");
         }
 
-        return $this->windowSeconds[$configured] = $value;
+        return $value;
+    }
+
+    private function result(
+        string $configured,
+        KeyResolver|MaxAttemptsResolver|WindowSecondsResolver $resolver,
+        Request $request,
+    ): mixed {
+        if (array_key_exists($configured, $this->results)) {
+            return $this->results[$configured];
+        }
+
+        return $this->results[$configured] = $resolver->resolve($request);
     }
 
     private function instance(string $configured): object

@@ -114,3 +114,32 @@ it('falls back to the user identifier when a sanctum user lacks currentAccessTok
 
     expect(RateLimitKey::identifier('sanctum', $request))->toBe('user:99');
 });
+
+it('falls back to the request ip when an authenticated user has no identifier', function (mixed $identifier) {
+    $request = Request::create(
+        'http://example.test/path',
+        'GET',
+        server: ['REMOTE_ADDR' => '203.0.113.22'],
+    );
+    $user = new class($identifier)
+    {
+        public function __construct(private readonly mixed $identifier) {}
+
+        public function getAuthIdentifier(): mixed
+        {
+            return $this->identifier;
+        }
+
+        public function currentAccessToken(): mixed
+        {
+            return null;
+        }
+    };
+    $request->setUserResolver(fn () => $user);
+
+    expect(RateLimitKey::identifier('user', $request))->toBe('203.0.113.22')
+        ->and(RateLimitKey::identifier('sanctum', $request))->toBe('ip:203.0.113.22');
+})->with([
+    'null identifier' => [null],
+    'empty string identifier' => [''],
+]);
