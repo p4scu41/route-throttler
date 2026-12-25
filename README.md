@@ -223,14 +223,6 @@ The contracts are:
 - `P4scu41\RouteThrottler\Contracts\RateLimitResponse`
 
 ```php
-interface KeyResolver { public function resolve(Request $request): string; }
-interface MaxAttemptsResolver { public function resolve(Request $request): int|MaxAttempts; }
-interface WindowSecondsResolver { public function resolve(Request $request): int; }
-interface RoutesResolver { /** @return array<int, array<string, mixed>> */ public function resolve(Request $request): array; }
-interface RateLimitResponse { public function toResponse(Request $request, RateLimitContext $context): Response; }
-```
-
-```php
 use Illuminate\Http\Request;
 use P4scu41\RouteThrottler\Contracts\{KeyResolver, MaxAttemptsResolver, RateLimitResponse, RoutesResolver, WindowSecondsResolver};
 use P4scu41\RouteThrottler\Support\{MaxAttempts, RateLimitContext};
