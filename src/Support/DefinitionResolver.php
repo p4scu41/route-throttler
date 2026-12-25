@@ -8,8 +8,6 @@ use InvalidArgumentException;
 
 final class DefinitionResolver
 {
-    private const string THROTTLER_NAME_PATTERN = '/^[A-Za-z0-9_-]+\z/';
-
     public function __construct(
         private readonly ThrottleValueGate $gate,
         private readonly ThrottlerDefinitionParser $parser,
@@ -22,7 +20,7 @@ final class DefinitionResolver
      */
     public function resolve(string $name, array $config): ThrottlerDefinition
     {
-        if (preg_match(self::THROTTLER_NAME_PATTERN, $name) !== 1) {
+        if (! ThrottlerName::isValid($name)) {
             throw new InvalidArgumentException("Invalid throttler name [{$name}].");
         }
 

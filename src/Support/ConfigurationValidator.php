@@ -8,8 +8,6 @@ use InvalidArgumentException;
 
 final class ConfigurationValidator
 {
-    private const string THROTTLER_NAME_PATTERN = '/^[A-Za-z0-9_-]+\z/';
-
     public function __construct(
         private readonly ThrottleValueGate $gate,
         private readonly SanctumKey $sanctum,
@@ -38,7 +36,7 @@ final class ConfigurationValidator
             $name = (string) $name;
             $path = "{$basePath}.throttlers.{$name}";
 
-            if (preg_match(self::THROTTLER_NAME_PATTERN, $name) !== 1) {
+            if (! ThrottlerName::isValid($name)) {
                 throw new InvalidArgumentException("Invalid throttler name at {$path}: names must match ^[A-Za-z0-9_-]+$.");
             }
 
