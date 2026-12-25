@@ -10,7 +10,7 @@ use Illuminate\Support\Carbon;
 final class RateLimitSelector
 {
     /**
-     * @param  non-empty-list<array{key: string, maxAttempts: int, windowSeconds: int}>  $exceededBuckets
+     * @param  non-empty-list<array{key: string, maxAttempts: int, windowSeconds: int, response: ?string}>  $exceededBuckets
      */
     public function select(array $exceededBuckets, RateLimiter $limiter): RateLimitSelection
     {
@@ -29,6 +29,7 @@ final class RateLimitSelector
             blockingRetryAfter: max(1, $blockingAvailableIn),
             retryAfter: $retryAfter,
             resetAt: $resetAt,
+            response: $blocking['response'],
         );
     }
 }

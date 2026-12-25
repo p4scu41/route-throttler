@@ -12,5 +12,6 @@ final readonly class RateLimitSelection
         public int $blockingRetryAfter,
         public int $retryAfter,
         public int $resetAt,
+        public ?string $response,
     ) {}
 }

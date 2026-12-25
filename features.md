@@ -661,7 +661,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 27: Custom Blocked Responses and RateLimitContext
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** A limit entry's `response` may resolve to a class implementing `RateLimitResponse`, which renders the blocked response using a readonly `RateLimitContext` describing the blocking entry.
 - **Requirements:**
   - Contract `P4scu41\RouteThrottler\Contracts\RateLimitResponse` and readonly `RateLimitContext` are provided by Feature 2.
@@ -684,7 +684,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 28: RequestThrottled Event and Queue-Safe Contexts
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Every rejected request dispatches a `RequestThrottled` event exactly once with scalar readonly `RequestContext` and `RateLimitContext` payloads, before rendering or throwing the rejection response.
 - **Requirements:**
   - Event `P4scu41\RouteThrottler\Events\RequestThrottled` and `RequestContext` are provided by Feature 2.
@@ -709,7 +709,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 29: Idempotent Duplicate Throttler Processing
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** Applying the same named throttler more than once to one request processes it once, consumes at most one attempt per active entry, and can dispatch at most one event.
 - **Requirements:**
   - The middleware records processed throttler names on the request for the remainder of the request lifecycle.
