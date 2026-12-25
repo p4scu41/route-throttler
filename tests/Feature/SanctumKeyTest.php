@@ -10,20 +10,10 @@ use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Support\SanctumKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\FakeSanctumKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\SanctumUser;
+use P4scu41\RouteThrottler\Tests\Support\ConfiguresRouteThrottler;
 use P4scu41\RouteThrottler\Tests\Support\TestApplication;
 
-function setSanctumKeyConfig(array $throttlers): void
-{
-    config()->set('route-throttler', [
-        'defaults' => [
-            'key' => 'ip',
-            'max_attempts' => 60,
-            'window_seconds' => 60,
-            'response' => null,
-        ],
-        'throttlers' => $throttlers,
-    ]);
-}
+uses(ConfiguresRouteThrottler::class);
 
 it('boots without Sanctum when no static definition uses the sanctum key', function () {
     $app = TestApplication::boot(
@@ -53,7 +43,7 @@ it('rejects static sanctum usage at boot when the Sanctum availability check rep
 });
 
 it('isolates persisted tokens and falls back to user or IP identifiers for key sanctum', function () {
-    setSanctumKeyConfig([
+    $this->configureRouteThrottler([
         'sanctum-key' => ['key' => 'sanctum', 'max_attempts' => 1],
     ]);
 

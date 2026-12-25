@@ -5,22 +5,16 @@ declare(strict_types=1);
 use Illuminate\Cache\RateLimiter as RateLimiterInstance;
 use Illuminate\Support\Facades\Route;
 use P4scu41\RouteThrottler\Support\BucketKey;
+use P4scu41\RouteThrottler\Tests\Support\ConfiguresRouteThrottler;
 
-function setNamedThrottlerConfig(array $throttlers, array $defaults = []): void
-{
-    config()->set('route-throttler', [
-        'defaults' => array_merge([
-            'key' => 'ip',
-            'max_attempts' => 60,
-            'window_seconds' => 60,
-            'response' => null,
-        ], $defaults),
-        'throttlers' => $throttlers,
-    ]);
-}
+uses(ConfiguresRouteThrottler::class);
+
+beforeEach(function () {
+    $this->freezeTime();
+});
 
 it('applies a single-entry named throttler with values inherited from defaults', function () {
-    setNamedThrottlerConfig(
+    $this->configureRouteThrottler(
         ['single-named' => []],
         ['max_attempts' => 1, 'window_seconds' => 30],
     );
@@ -42,7 +36,7 @@ it('applies a single-entry named throttler with values inherited from defaults',
 });
 
 it('requires every entry in a named throttler list to pass with independent buckets', function () {
-    setNamedThrottlerConfig([
+    $this->configureRouteThrottler([
         'multi-named' => [
             ['max_attempts' => 3, 'window_seconds' => 60],
             ['max_attempts' => 1, 'window_seconds' => 60],

@@ -10,21 +10,13 @@ use P4scu41\RouteThrottler\Tests\Fixtures\ConfigurableRoutesResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsMaxAttemptsResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsWindowSecondsResolver;
+use P4scu41\RouteThrottler\Tests\Support\ConfiguresRouteThrottler;
 
-function setCustomResolverConfig(array $throttlers, array $defaults = []): void
-{
-    config()->set('route-throttler', [
-        'defaults' => array_merge([
-            'key' => 'ip',
-            'max_attempts' => 60,
-            'window_seconds' => 60,
-            'response' => null,
-        ], $defaults),
-        'throttlers' => $throttlers,
-    ]);
-}
+uses(ConfiguresRouteThrottler::class);
 
 beforeEach(function () {
+    $this->freezeTime();
+
     ConfigurableRateLimitResponse::$body = 'custom blocked';
     ConfigurableRateLimitResponse::$status = 429;
     ConfigurableRateLimitResponse::$headers = [];
@@ -50,7 +42,7 @@ it('resolves key, max-attempts, window-seconds, and response contracts from cont
     $this->app->bind('custom.resolver.window', TracksCallsWindowSecondsResolver::class);
     $this->app->bind('custom.resolver.response', ConfigurableRateLimitResponse::class);
 
-    setCustomResolverConfig([
+    $this->configureRouteThrottler([
         'custom-contracts' => [
             'key' => 'custom.resolver.key',
             'max_attempts' => 'custom.resolver.max',
@@ -102,7 +94,7 @@ it('resolves a RoutesResolver and custom response from container bindings', func
         ],
     ];
 
-    setCustomResolverConfig([
+    $this->configureRouteThrottler([
         'custom-routes-contract' => [
             'max_attempts' => 5,
             'routes' => 'custom.resolver.routes',
