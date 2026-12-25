@@ -333,3 +333,136 @@ it('resolves named throttler definitions with defaults inheritance and stable po
     $explicitNullRoutes = $resolver->resolve('explicit-null-routes', $customConfig);
     expect($explicitNullRoutes->entries[0]->routes)->toBeNull();
 });
+
+it('documents the public API, examples, validation failures, headers, priority, and event privacy responsibilities', function (string $document) {
+    $path = rootPath($document);
+    expect($path)->toBeFile();
+
+    $content = (string) file_get_contents($path);
+
+    $required = [
+        'p4scu41/route-throttler',
+        'composer require laravel/sanctum',
+        'vendor:publish --tag=route-throttler-config',
+        'vendor:publish --tag=route-throttler',
+        'illuminate/cache',
+        'illuminate/contracts',
+        'illuminate/http',
+        'illuminate/routing',
+        'illuminate/support',
+        'symfony/http-foundation',
+        'laravel/sanctum',
+        'never requires',
+        "'key' => 'sanctum'",
+        'route-throttler:',
+        "Route::prefix('admin')",
+        "routes' =>",
+        'example.com:admin.users.index',
+        'parent/test2',
+        'P4scu41\\RouteThrottler\\Contracts\\KeyResolver',
+        'P4scu41\\RouteThrottler\\Contracts\\MaxAttemptsResolver',
+        'P4scu41\\RouteThrottler\\Contracts\\WindowSecondsResolver',
+        'P4scu41\\RouteThrottler\\Contracts\\RoutesResolver',
+        'P4scu41\\RouteThrottler\\Contracts\\RateLimitResponse',
+        'P4scu41\\RouteThrottler\\Events\\RequestThrottled',
+        'P4scu41\\RouteThrottler\\Support\\MaxAttempts',
+        'P4scu41\\RouteThrottler\\Support\\RateLimitContext',
+        'P4scu41\\RouteThrottler\\Support\\RequestContext',
+        'implements KeyResolver',
+        'implements MaxAttemptsResolver',
+        'implements WindowSecondsResolver',
+        'implements RoutesResolver',
+        'implements RateLimitResponse',
+        'public function resolve(Request $request): string',
+        'public function resolve(Request $request): int|MaxAttempts',
+        'public function resolve(Request $request): int',
+        'public function resolve(Request $request): array',
+        'public function toResponse(Request $request, RateLimitContext $context): Response',
+        'MaxAttempts::Unlimited',
+        'X-RateLimit-Limit',
+        'X-RateLimit-Remaining',
+        'Retry-After',
+        'X-RateLimit-Reset',
+        'AuthenticatesRequests',
+        'appendToPriorityList',
+        'InvalidArgumentException',
+        'UnexpectedValueException',
+        'trusted-proxy',
+        'personal data',
+        'retention and redaction',
+    ];
+
+    foreach ($required as $needle) {
+        expect($content)->toContain($needle);
+    }
+
+    foreach ([
+        KeyResolver::class => 'resolve',
+        MaxAttemptsResolver::class => 'resolve',
+        WindowSecondsResolver::class => 'resolve',
+        RoutesResolver::class => 'resolve',
+        RateLimitResponse::class => 'toResponse',
+        RequestThrottled::class => null,
+        RequestContext::class => null,
+        RateLimitContext::class => null,
+        MaxAttempts::class => null,
+    ] as $class => $method) {
+        expect(class_exists($class) || interface_exists($class) || enum_exists($class))->toBeTrue()
+            ->and($content)->toContain($class);
+
+        if ($method !== null) {
+            expect((new ReflectionClass($class))->hasMethod($method))->toBeTrue();
+        }
+    }
+})->with([
+    'README' => 'README.md',
+    'Boost skill' => 'resources/boost/skills/route-throttler-development/SKILL.md',
+]);
+
+it('ships documentation, config, provider, middleware, contracts, event, and proposed test layout together', function () {
+    $files = [
+        'README.md',
+        'resources/boost/skills/route-throttler-development/SKILL.md',
+        'config/route-throttler.php',
+        'src/RouteThrottlerServiceProvider.php',
+        'src/Http/Middleware/ThrottleRouteRequests.php',
+        'src/Events/RequestThrottled.php',
+        'src/Contracts/KeyResolver.php',
+        'src/Contracts/MaxAttemptsResolver.php',
+        'src/Contracts/WindowSecondsResolver.php',
+        'src/Contracts/RoutesResolver.php',
+        'src/Contracts/RateLimitResponse.php',
+        'tests/Feature/ThrottleRouteRequestsTest.php',
+        'tests/Feature/NamedThrottlersTest.php',
+        'tests/Feature/RouteOverridesTest.php',
+        'tests/Feature/CustomResolversTest.php',
+        'tests/Feature/CustomResponseTest.php',
+        'tests/Feature/ThrottledEventTest.php',
+        'tests/Feature/ConfigurationValidationTest.php',
+        'tests/Feature/MiddlewarePriorityTest.php',
+        'tests/Feature/SanctumKeyTest.php',
+        'tests/Unit/RateLimitConfigurationTest.php',
+        'tests/Unit/ThrottleValueGateTest.php',
+        'tests/Unit/RouteOverrideMatcherTest.php',
+    ];
+
+    foreach ($files as $file) {
+        expect(rootPath($file))->toBeFile();
+    }
+
+    $provider = (string) file_get_contents(rootPath('src/RouteThrottlerServiceProvider.php'));
+    $middleware = (string) file_get_contents(rootPath('src/Http/Middleware/ThrottleRouteRequests.php'));
+    $event = (string) file_get_contents(rootPath('src/Events/RequestThrottled.php'));
+
+    expect($provider)
+        ->toContain('config/route-throttler.php')
+        ->toContain("aliasMiddleware('route-throttler'")
+        ->toContain('MiddlewarePriority::register')
+        ->toContain('validateConfiguration()')
+        ->and($middleware)
+        ->toContain('RateLimiter')
+        ->toContain('dispatch(new RequestThrottled(')
+        ->and($event)
+        ->toContain('RequestContext')
+        ->toContain('RateLimitContext');
+});

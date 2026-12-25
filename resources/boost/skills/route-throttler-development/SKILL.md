@@ -20,6 +20,7 @@ Use this skill when a Laravel application needs to install and configure the Rou
 ### 1. Inspect the Laravel app context
 
 - confirm the app runs PHP 8.3+ on Laravel 12 or 13
+- confirm the app satisfies the package Composer requirements: explicit runtime dependencies `illuminate/cache`, `illuminate/contracts`, `illuminate/http`, `illuminate/routing`, and `illuminate/support` (`^12.0 || ^13.0`) plus `symfony/http-foundation` (`^7.2 || ^8.0`); `laravel/sanctum` is optional, listed under `suggest`, never required by the package, and needed only when configuration uses `key = sanctum`
 - find the routes that need named throttlers and the users, tokens, or IPs that should have independent budgets
 - check whether the app already uses Sanctum and needs the `sanctum` key strategy
 
@@ -31,12 +32,40 @@ Install the package:
 composer require p4scu41/route-throttler
 ```
 
-Install `laravel/sanctum` only when a throttler uses `key = sanctum`; the package never requires it.
+Install `laravel/sanctum` only when a throttler uses `key = sanctum`; the package never requires it:
+
+```bash
+composer require laravel/sanctum
+```
+
+```php
+// config/route-throttler.php
+return [
+    'throttlers' => [
+        'api' => [
+            'key' => 'sanctum',
+            'max_attempts' => 60,
+            'window_seconds' => 60,
+        ],
+    ],
+];
+```
+
+```php
+Route::middleware(['auth:sanctum', 'route-throttler:api'])
+    ->group(function () {
+        Route::get('/api/user', UserController::class);
+    });
+```
 
 Publish the configuration with either tag:
 
 ```bash
 php artisan vendor:publish --tag=route-throttler-config
+```
+
+```bash
+php artisan vendor:publish --tag=route-throttler
 ```
 
 The provider merges package `defaults` key by key with application `defaults` and replaces the package `throttlers` array when the application defines `throttlers`.
@@ -85,6 +114,29 @@ return [
 
 A named throttler is one entry or a list of entries that must all pass. An empty array is a single entry inheriting `defaults`. A base entry may add a static `routes` map of overrides or a `RoutesResolver` class/binding; each static override value is a non-empty list of entry arrays.
 
+Static route overrides are configured on a base entry's `routes` map:
+
+```php
+'admin' => [
+    'key' => 'user',
+    'max_attempts' => 100,
+    'response' => JsonRateLimitResponse::class,
+    'routes' => [
+        'example.com:admin.users.index' => [
+            ['max_attempts' => 120],
+        ],
+        'POST_users' => [
+            ['max_attempts' => 3, 'window_seconds' => 60],
+        ],
+        'parent/test2' => [
+            ['max_attempts' => 10, 'response' => null],
+        ],
+    ],
+],
+```
+
+The domain-qualified key applies only on `example.com`, `POST_users` matches a method-qualified route URI, and `parent/test2` includes the Laravel route group prefix and clears the inherited custom response with explicit `response => null`.
+
 Use `key = ip` for client-IP identity, `key = user` for authenticated user identity with a guest IP fallback, and `key = sanctum` only when Sanctum is installed. A missing, `null`, or empty user identifier falls back to the client IP. `key = sanctum` resolves persisted tokens as `token:{id}`, falls back to `user:{identifier}` for users without a persisted token such as Sanctum's `TransientToken`, and falls back to `ip:{ip}` for guests or when the identifier is `null` or empty; it never includes the bearer token, its hash, or abilities in the bucket. Boot validation checks Sanctum availability only when a static definition resolves `key = sanctum`.
 
 ### 4. Use the middleware alias
@@ -100,6 +152,15 @@ Route::get('/registration', RegistrationController::class)
 Route::name('admin.')
     ->resource('users', UserController::class)
     ->middleware('route-throttler:admin');
+```
+
+```php
+Route::prefix('admin')
+    ->name('admin.')
+    ->middleware('route-throttler:admin')
+    ->group(function () {
+        Route::get('/users', UserController::class)->name('users.index');
+    });
 ```
 
 Throttler names are required, case-sensitive, and must match `^[A-Za-z0-9_-]+$`. Missing, unknown, or extra middleware parameters throw `InvalidArgumentException` before the route handler runs. Do not reference the middleware by class; only the alias is public API.
@@ -120,6 +181,25 @@ A `response` class-string or container binding implementing `RateLimitResponse` 
 
 The service provider registers the middleware in Laravel's priority list immediately after `Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests` during boot, is idempotent, preserves application-defined `appendToPriorityList()`, `prependToPriorityList()`, or after-`Authorize` placement, and falls back to the router priority list when the Foundation HTTP kernel is unavailable. Place the middleware after `Authorize` when a custom resolver depends on authorization state. The middleware is not global; attach it only to routes or groups that need throttling.
 
+```php
+// bootstrap/app.php
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Middleware;
+use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(web: __DIR__.'/../routes/web.php')
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->appendToPriorityList(
+            \Illuminate\Auth\Middleware\Authorize::class,
+            ThrottleRouteRequests::class,
+        );
+    })
+    ->create();
+```
+
+You can also pass the complete priority list with `$middleware->priority([...])` or call `$kernel->addToMiddlewarePriorityAfter(...)` from an application kernel hook.
+
 The limiter uses Laravel's configured default cache store through `RateLimiter`, requires no database tables or migrations, and propagates cache read and write failures unchanged. Use a shared cache store such as Redis or the database cache for multi-server applications.
 
 ### 5. Configure route overrides and extension points
@@ -134,11 +214,98 @@ Configure custom behavior by class-string or container binding key that implemen
 - `P4scu41\RouteThrottler\Contracts\RoutesResolver` returns override entry arrays directly; an empty array means use the base entry.
 - `P4scu41\RouteThrottler\Contracts\RateLimitResponse` builds the custom blocked response.
 
+```php
+use Illuminate\Http\Request;
+use P4scu41\RouteThrottler\Contracts\KeyResolver;
+use P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver;
+use P4scu41\RouteThrottler\Contracts\RateLimitResponse;
+use P4scu41\RouteThrottler\Contracts\RoutesResolver;
+use P4scu41\RouteThrottler\Contracts\WindowSecondsResolver;
+use P4scu41\RouteThrottler\Support\MaxAttempts;
+use P4scu41\RouteThrottler\Support\RateLimitContext;
+use Symfony\Component\HttpFoundation\Response;
+
+final class HeaderTenantKeyResolver implements KeyResolver
+{
+    public function resolve(Request $request): string
+    {
+        $tenant = trim((string) $request->header('X-Tenant'));
+
+        return $tenant === '' ? 'guest' : 'tenant:'.$tenant;
+    }
+}
+
+final class PlanMaxAttemptsResolver implements MaxAttemptsResolver
+{
+    public function __construct(private readonly PlanLimits $limits) {}
+
+    public function resolve(Request $request): int|MaxAttempts
+    {
+        return $this->limits->maxAttemptsFor($request);
+    }
+}
+
+final class PlanWindowSecondsResolver implements WindowSecondsResolver
+{
+    public function resolve(Request $request): int
+    {
+        return $request->is('api/*') ? 60 : 300;
+    }
+}
+
+final class RequestPathLimitResolver implements RoutesResolver
+{
+    public function resolve(Request $request): array
+    {
+        return $request->is('admin/*') ? [['max_attempts' => 10]] : [];
+    }
+}
+
+final class JsonRateLimitResponse implements RateLimitResponse
+{
+    public function toResponse(Request $request, RateLimitContext $context): Response
+    {
+        return response()->json([
+            'message' => 'Too many requests',
+            'retry_after' => $context->retryAfter,
+        ], 429);
+    }
+}
+```
+
+```php
+'tenant-api' => [
+    'key' => HeaderTenantKeyResolver::class,
+    'max_attempts' => PlanMaxAttemptsResolver::class,
+    'window_seconds' => PlanWindowSecondsResolver::class,
+    'routes' => RequestPathLimitResolver::class,
+    'response' => JsonRateLimitResponse::class,
+],
+```
+
 Accepted values are declared in configuration with exact rules: `max_attempts` and `window_seconds` accept integers `>= 1` or positive integer strings matching `^[1-9][0-9]*$`; decimal, signed, whitespace-padded, leading-zero, and exponent forms are invalid. The exact string `unlimited` is accepted only for `max_attempts` and normalizes to `MaxAttempts::Unlimited`.
 
 ### 6. Listen for the event when needed
 
-Every rejected request dispatches `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once through Laravel's event dispatcher after contexts are built and before a custom response is rendered or `ThrottleRequestsException` is thrown, for both paths and never for allowed requests. When multiple limit entries are exceeded, one event uses the blocking entry context. Use the event to record rejected requests. `RequestContext` exposes the HTTP method, request path, matched route's stable name and URI when available, normalized request host, and client IP resolved through `$request->ip()` subject to Laravel's trusted-proxy configuration; synthetic route-cache names containing `generated::` or ending with `.` are ignored and reported as `null` in `routeName`. Event payloads are scalar readonly snapshots and never contain the live HTTP request, route object, uploaded files, session data, models, closures, or response, so queued listeners can serialize them safely. Listener exceptions propagate unchanged. Listeners own retention and redaction of the client IP, which is personal data not redacted or hashed by the package.
+Every rejected request dispatches `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once through Laravel's event dispatcher after contexts are built and before a custom response is rendered or `ThrottleRequestsException` is thrown, for both paths and never for allowed requests.
+
+```php
+use P4scu41\RouteThrottler\Events\RequestThrottled;
+
+final class RecordThrottledRequest
+{
+    public function handle(RequestThrottled $event): void
+    {
+        logger()->warning('Request throttled', [
+            'throttler' => $event->context->throttler,
+            'retry_after' => $event->context->retryAfter,
+            'route' => $event->requestContext->routeName,
+            'path' => $event->requestContext->path,
+        ]);
+    }
+}
+```
+ When multiple limit entries are exceeded, one event uses the blocking entry context. Use the event to record rejected requests. `P4scu41\RouteThrottler\Support\RequestContext` exposes the HTTP method, request path, matched route's stable name and URI when available, normalized request host, and client IP resolved through `$request->ip()` subject to Laravel's trusted-proxy configuration; synthetic route-cache names containing `generated::` or ending with `.` are ignored and reported as `null` in `routeName`. Event payloads are scalar readonly snapshots and never contain the live HTTP request, route object, uploaded files, session data, models, closures, or response, so queued listeners can serialize them safely. Listener exceptions propagate unchanged. Listeners own retention and redaction of the client IP, which is personal data not redacted or hashed by the package.
 
 ### 7. Validate the result
 
