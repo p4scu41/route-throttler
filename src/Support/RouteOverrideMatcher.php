@@ -211,12 +211,7 @@ final class RouteOverrideMatcher
         $routeUri = null;
 
         if ($route instanceof Route) {
-            $name = $route->getName();
-
-            if (is_string($name) && $name !== '') {
-                $routeName = $name;
-            }
-
+            $routeName = RouteIdentity::stableName($route);
             $routeUri = $route->uri();
         }
 

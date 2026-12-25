@@ -224,13 +224,7 @@ final class ThrottleRouteRequests
         $routeUri = null;
 
         if ($route instanceof Route) {
-            $name = $route->getName();
-            $routeName = is_string($name)
-                && $name !== ''
-                && ! str_contains($name, 'generated::')
-                && ! str_ends_with($name, '.')
-                ? $name
-                : null;
+            $routeName = RouteIdentity::stableName($route);
             $routeUri = $route->uri();
         }
 

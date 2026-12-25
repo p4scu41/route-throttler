@@ -19,14 +19,9 @@ final class RouteIdentity
         }
 
         if ($route instanceof Route) {
-            $name = $route->getName();
+            $name = self::stableName($route);
 
-            if (
-                is_string($name)
-                && $name !== ''
-                && ! str_contains($name, 'generated::')
-                && ! str_ends_with($name, '.')
-            ) {
+            if ($name !== null) {
                 return $name;
             }
 
@@ -34,5 +29,21 @@ final class RouteIdentity
         }
 
         return $method.'|'.$request->path();
+    }
+
+    public static function stableName(Route $route): ?string
+    {
+        $name = $route->getName();
+
+        if (
+            ! is_string($name)
+            || $name === ''
+            || str_contains($name, 'generated::')
+            || str_ends_with($name, '.')
+        ) {
+            return null;
+        }
+
+        return $name;
     }
 }
