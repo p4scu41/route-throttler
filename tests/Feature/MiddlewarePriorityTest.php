@@ -51,6 +51,35 @@ it('keeps middleware priority registration idempotent', function () {
         ->and(array_keys($kernel->getMiddlewarePriority(), ThrottleRouteRequests::class, true))->toHaveCount(1);
 });
 
+it('does not call the kernel priority insertion method when already registered', function () {
+    $app = TestApplication::boot();
+    $router = $app->make(Router::class);
+    $kernel = new class($app, $router) extends FoundationKernel
+    {
+        public int $addCalls = 0;
+
+        public function addToMiddlewarePriorityAfter($after, $middleware)
+        {
+            $this->addCalls++;
+
+            return parent::addToMiddlewarePriorityAfter($after, $middleware);
+        }
+    };
+    $priority = $kernel->getMiddlewarePriority();
+    $anchorIndex = array_search(AuthenticatesRequests::class, $priority, true);
+
+    expect($anchorIndex)->toBeInt();
+
+    array_splice($priority, $anchorIndex + 1, 0, [ThrottleRouteRequests::class]);
+    $kernel->setMiddlewarePriority($priority);
+    $app->instance(HttpKernelContract::class, $kernel);
+
+    MiddlewarePriority::register($app, $router);
+
+    expect($kernel->addCalls)->toBe(0)
+        ->and($kernel->getMiddlewarePriority())->toBe($priority);
+});
+
 it('preserves application-defined placement after SubstituteBindings', function () {
     $app = TestApplication::boot(
         resolvingCallback: function (FoundationApplication $app): void {

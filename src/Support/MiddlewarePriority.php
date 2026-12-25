@@ -35,13 +35,12 @@ final class MiddlewarePriority
     private static function registerOnKernel(FoundationKernel $kernel, string $middleware): void
     {
         $priorityBefore = $kernel->getMiddlewarePriority();
-        $alreadyPresent = in_array($middleware, $priorityBefore, true);
 
-        $kernel->addToMiddlewarePriorityAfter(self::ANCHOR, $middleware);
-
-        if ($alreadyPresent) {
+        if (in_array($middleware, $priorityBefore, true)) {
             return;
         }
+
+        $kernel->addToMiddlewarePriorityAfter(self::ANCHOR, $middleware);
 
         $priority = $kernel->getMiddlewarePriority();
         $anchorIndex = array_search(self::ANCHOR, $priority, true);

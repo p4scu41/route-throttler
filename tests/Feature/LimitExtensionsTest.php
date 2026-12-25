@@ -18,6 +18,7 @@ use P4scu41\RouteThrottler\Tests\Fixtures\InjectedKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\InvalidMaxAttemptsResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\InvalidWindowSecondsResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\MutableWindowSecondsResolver;
+use P4scu41\RouteThrottler\Tests\Fixtures\NonUtf8KeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\ResolverDependency;
 use P4scu41\RouteThrottler\Tests\Fixtures\ThrowingKeyResolver;
 use P4scu41\RouteThrottler\Tests\Fixtures\ThrowingMaxAttemptsResolver;
@@ -189,6 +190,27 @@ it('uses a custom key resolver identity and memoizes the resolver per request', 
 
     $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.205']);
     $this->get('http://example.test/custom-key')->assertStatus(429);
+});
+
+it('throttles requests using non-UTF-8 key resolver identities', function () {
+    setLimitExtensionConfig([
+        'non-utf8-key' => [
+            'key' => NonUtf8KeyResolver::class,
+            'max_attempts' => 1,
+        ],
+    ]);
+
+    Route::get('/non-utf8-key', fn () => 'ok')->middleware('route-throttler:non-utf8-key');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.205']);
+
+    $this->get('http://example.test/non-utf8-key')->assertOk();
+    $this->get('http://example.test/non-utf8-key')->assertStatus(429);
+
+    $limiter = app(RateLimiterInstance::class);
+    $key = limitExtensionBucketKey('non-utf8-key', 'custom:'.NonUtf8KeyResolver::class, "\xB1");
+
+    expect($limiter->attempts($key))->toBe(1);
 });
 
 it('uses a custom max attempts resolver to control allowed requests', function () {
