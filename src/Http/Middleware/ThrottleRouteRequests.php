@@ -186,7 +186,7 @@ final class ThrottleRouteRequests
 
         $response = $next($request);
 
-        if ($limit !== null && $remaining !== null) {
+        if ($limit !== null) {
             $this->applyAllowedRateLimitHeaders($response, $limit, $remaining);
         }
 
