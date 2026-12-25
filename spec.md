@@ -244,9 +244,9 @@ A `routes` map can be keyed by:
 - **route URI only** — for example `users`;
 - **domain-qualified key** — any of the above prefixed with the normalized request host and a colon, for example `example.com:admin.users.index` or `example.com:POST_users`.
 
-Static route override keys must use one of these forms and contain a non-empty route name or URI component. Domain-qualified keys must contain a syntactically valid host, with IPv6 hosts in bracketed form. Invalid static keys fail boot validation with `InvalidArgumentException`. Dynamic `RoutesResolver` output uses the same key validation at request time and invalid keys throw `UnexpectedValueException`. Validation is syntax-only: valid keys for other hosts and keys that do not match a registered route are accepted and ignored when they do not match a request.
+Static route override keys must use one of these forms and contain a non-empty route name or URI component. Domain-qualified keys must contain a syntactically valid host, with IPv6 hosts in bracketed form. Invalid static keys fail boot validation with `InvalidArgumentException`. Dynamic `RoutesResolver` output returns override entry arrays directly (not a route-key map) and validates each entry's options through the entry validation gate at request time; invalid entries throw `UnexpectedValueException`. Validation is syntax-only: valid keys for other hosts and keys that do not match a registered route are accepted and ignored when they do not match a request.
 
-The key grammar is strict: route names may contain only ASCII letters, digits, underscores, hyphens, and dots; URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens; whitespace and empty components are invalid. The root route URI `/` and method-qualified root routes are valid route components; the root method prefix uses uppercase ASCII letters, digits, and hyphens, so `GET_/`, `MKCOL_/`, and `M-SEARCH_/` are accepted while lowercase methods and punctuation are rejected. Single-segment URI components without `/` or `{` use the stricter literal form: ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots allowed only between non-empty runs and no `@`; therefore `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. URIs containing `/` or `{` use the broader segment form: segments may contain ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`, and may embed Laravel parameter placeholders such as `{user}` and `{user?}`, for example `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. In a domain-qualified key, the first colon separates the host from the route component; IPv6 literals must be bracketed. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 literals; two keys that normalize to the same key are invalid because they identify the same override. These syntax checks do not verify that a route or host is registered by the application.
+The key grammar is strict: route names may contain only ASCII letters, digits, underscores, hyphens, and dots; URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens (enforced unambiguously on root method-qualified keys such as `GET_/`, since non-root URI segments may contain lowercase letters and underscores such as `admin_panel/users`); whitespace and empty components are invalid. The root route URI `/` and method-qualified root routes are valid route components; the root method prefix uses uppercase ASCII letters, digits, and hyphens, so `GET_/`, `MKCOL_/`, and `M-SEARCH_/` are accepted while lowercase methods and punctuation are rejected. Single-segment URI components without `/` or `{` use the stricter literal form: ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots allowed only between non-empty runs and no `@`; therefore `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. URIs containing `/` or `{` use the broader segment form: segments may contain ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`, and may embed Laravel parameter placeholders such as `{user}` and `{user?}`, for example `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. In a domain-qualified key, the first colon separates the host from the route component; IPv6 literals must be bracketed. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 literals; two keys that normalize to the same key are invalid because they identify the same override. These syntax checks do not verify that a route or host is registered by the application.
 
 The URI is Laravel's matched route URI (for example `users/{user}`), without a leading slash. It includes any route group prefix: a route registered with `Route::prefix('parent')` has URI `parent/test2`, so its override key is `parent/test2`, not `test2`. The HTTP method is uppercase. For `HEAD` requests, method-qualified matching tries `HEAD_uri` before `GET_uri` at both the domain-qualified and domain-agnostic levels, because Laravel registers `HEAD` alongside `GET` routes and runs the same handler. A `HEAD` request therefore uses a `GET_` override when no matching `HEAD_` override is configured.
 
@@ -1140,17 +1140,29 @@ src/
     Middleware/
       ThrottleRouteRequests.php
   Support/
+    BucketKey.php                # unambiguous bucket-key encoding
+    ConfigurationMerger.php      # key-by-key defaults merge and throttlers replacement
+    ConfigurationValidator.php   # boot-time static configuration validation
+    DefinitionResolver.php       # resolves named throttler base entries with defaults
+    EffectiveLimitEntry.php      # resolved base or override limit entry value object
+    LimitValueResolver.php       # per-request container resolution and memoization
     MaxAttempts.php              # MaxAttempts::Unlimited enum case
-    RateLimitContext.php
+    MiddlewarePriority.php       # after-auth kernel/router priority registration
+    RateLimitContext.php         # readonly blocked-entry context
+    RateLimitKey.php             # "ip" | "user" | "sanctum" key strategy helper
+    RateLimitSelection.php       # readonly blocking selection value object
+    RateLimitSelector.php        # first-exceeded blocking entry and max Retry-After
     RequestContext.php           # queue-safe request snapshot
     RequestHost.php              # normalized request-host component
-    BucketKey.php                # unambiguous bucket-key encoding
-    RateLimitKey.php             # "ip" | "user" | "sanctum" enum/helper
-    SanctumKey.php               # optional Sanctum token identity + fallbacks
-    ThrottleValueGate.php        # built-in vs class/binding validation
+    RouteIdentity.php            # stable route-name helper and override identity
     RouteOverrideMatcher.php     # domain, route name, METHOD_uri, and URI matching
-    ThrottlerDefinition.php      # resolved effective limit entry
-    MiddlewarePriority.php       # after-auth kernel/router priority registration
+    RouteOverrideResolver.php    # resolves and validates static/dynamic overrides
+    SanctumKey.php               # optional Sanctum availability check
+    ThrottlerDefinition.php      # resolved named throttler definition
+    ThrottlerDefinitionParser.php # normalizes defaults and single/multi-entry lists
+    ThrottlerEntry.php           # base throttler entry value object
+    ThrottlerName.php            # ^[A-Za-z0-9_-]+$ name validator
+    ThrottleValueGate.php        # built-in vs class/binding validation
   RouteThrottlerServiceProvider.php
 tests/
   Feature/
