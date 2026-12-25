@@ -40,6 +40,18 @@ it('serializes components unambiguously before hashing', function () {
         ->and(BucketKey::encode(['ab', 'c']))->toBe('["ab","c"]');
 });
 
+it('builds keys for non-UTF-8 identifiers without collisions', function () {
+    $first = BucketKey::base('login', 1, 'example.com', 'custom:resolver', "\xB1");
+    $second = BucketKey::base('login', 1, 'example.com', 'custom:resolver', "\xB2");
+
+    expect($first)->toBe(BucketKey::base('login', 1, 'example.com', 'custom:resolver', "\xB1"))
+        ->and($first)->not->toBe($second)
+        ->and(BucketKey::hash(["a\xB1", 'b']))->not->toBe(BucketKey::hash(['a', "\xB1b"]))
+        ->and($first)->toStartWith('route-throttler:')
+        ->and(strlen($first))->toBe(strlen('route-throttler:') + 40)
+        ->and($first)->not->toContain("\xB1");
+});
+
 it('does not leak raw custom identifiers into bucket keys', function () {
     $key = BucketKey::base('api', 1, 'example.com', 'custom:App\\TenantKeyResolver', 'secret-user-123');
 
