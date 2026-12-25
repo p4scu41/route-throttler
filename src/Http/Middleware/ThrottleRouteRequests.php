@@ -171,37 +171,30 @@ final class ThrottleRouteRequests
             throw new ThrottleRequestsException('Too Many Attempts.', null, $headers);
         }
 
+        $limit = null;
+        $remaining = null;
+
         foreach ($buckets as $bucket) {
-            $this->limiter->hit($bucket['key'], $bucket['windowSeconds']);
+            $attempts = $this->limiter->hit($bucket['key'], $bucket['windowSeconds']);
+            $candidateRemaining = max(0, $bucket['maxAttempts'] - $attempts);
+
+            if ($remaining === null || $candidateRemaining < $remaining) {
+                $remaining = $candidateRemaining;
+                $limit = $bucket['maxAttempts'];
+            }
         }
 
         $response = $next($request);
 
-        if ($buckets !== []) {
-            $this->applyAllowedRateLimitHeaders($response, $buckets);
+        if ($limit !== null && $remaining !== null) {
+            $this->applyAllowedRateLimitHeaders($response, $limit, $remaining);
         }
 
         return $response;
     }
 
-    /**
-     * @param  non-empty-list<array{key: string, maxAttempts: int, windowSeconds: int, response: ?string}>  $buckets
-     */
-    private function applyAllowedRateLimitHeaders(Response $response, array $buckets): void
+    private function applyAllowedRateLimitHeaders(Response $response, int $maxAttempts, int $remaining): void
     {
-        $first = $buckets[0];
-        $maxAttempts = $first['maxAttempts'];
-        $remaining = $this->limiter->remaining($first['key'], $maxAttempts);
-
-        foreach (array_slice($buckets, 1) as $bucket) {
-            $candidateRemaining = $this->limiter->remaining($bucket['key'], $bucket['maxAttempts']);
-
-            if ($candidateRemaining < $remaining) {
-                $remaining = $candidateRemaining;
-                $maxAttempts = $bucket['maxAttempts'];
-            }
-        }
-
         $headers = $response->headers;
         $upstreamRemaining = $headers->get('X-RateLimit-Remaining');
 

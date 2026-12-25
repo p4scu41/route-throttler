@@ -353,6 +353,42 @@ it('resolves named throttler definitions with defaults inheritance and stable po
     expect($explicitNullRoutes->entries[0]->routes)->toBeNull();
 });
 
+it('memoizes parsed definitions until defaults or throttler config changes', function () {
+    /** @var DefinitionResolver $resolver */
+    $resolver = app(DefinitionResolver::class);
+
+    $config = [
+        'defaults' => [
+            'key' => 'ip',
+            'max_attempts' => 60,
+            'window_seconds' => 60,
+            'response' => null,
+        ],
+        'throttlers' => [
+            'memoized' => ['max_attempts' => 5],
+        ],
+    ];
+
+    $first = $resolver->resolve('memoized', $config);
+    $second = $resolver->resolve('memoized', $config);
+
+    expect($second)->toBe($first);
+
+    $updatedThrottler = $config;
+    $updatedThrottler['throttlers']['memoized']['max_attempts'] = 10;
+    $third = $resolver->resolve('memoized', $updatedThrottler);
+
+    expect($third)->not->toBe($first)
+        ->and($third->entries[0]->maxAttempts)->toBe(10);
+
+    $updatedDefaults = $updatedThrottler;
+    $updatedDefaults['defaults']['window_seconds'] = 120;
+    $fourth = $resolver->resolve('memoized', $updatedDefaults);
+
+    expect($fourth)->not->toBe($third)
+        ->and($fourth->entries[0]->windowSeconds)->toBe(120);
+});
+
 it('documents the public API, examples, validation failures, headers, priority, and event privacy responsibilities', function (string $document) {
     $path = rootPath($document);
     expect($path)->toBeFile();

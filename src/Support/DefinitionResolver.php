@@ -8,6 +8,11 @@ use InvalidArgumentException;
 
 final class DefinitionResolver
 {
+    /**
+     * @var array<string, array{hasDefaults: bool, defaults: mixed, raw: mixed, definition: ThrottlerDefinition}>
+     */
+    private array $cache = [];
+
     public function __construct(
         private readonly ThrottleValueGate $gate,
         private readonly ThrottlerDefinitionParser $parser,
@@ -30,10 +35,24 @@ final class DefinitionResolver
             throw new InvalidArgumentException("Unknown throttler [{$name}].");
         }
 
+        $hasDefaults = array_key_exists('defaults', $config);
+        $rawDefaults = $hasDefaults ? $config['defaults'] : null;
+        $rawDefinition = $throttlers[$name];
+
+        $cached = $this->cache[$name] ?? null;
+
+        if (
+            $cached !== null
+            && $cached['hasDefaults'] === $hasDefaults
+            && $cached['defaults'] === $rawDefaults
+            && $cached['raw'] === $rawDefinition
+        ) {
+            return $cached['definition'];
+        }
+
         $effectiveDefaults = $this->parser->normalizeDefaults($config, resolveContainerBindings: false);
 
-        $definition = $throttlers[$name];
-        $parsed = $this->parser->parseDefinition($definition, "route-throttler.throttlers.{$name}");
+        $parsed = $this->parser->parseDefinition($rawDefinition, "route-throttler.throttlers.{$name}");
         $isList = $parsed['is_list'];
 
         $entries = [];
@@ -57,6 +76,15 @@ final class DefinitionResolver
             );
         }
 
-        return new ThrottlerDefinition($name, $entries);
+        $definition = new ThrottlerDefinition($name, $entries);
+
+        $this->cache[$name] = [
+            'hasDefaults' => $hasDefaults,
+            'defaults' => $rawDefaults,
+            'raw' => $rawDefinition,
+            'definition' => $definition,
+        ];
+
+        return $definition;
     }
 }
