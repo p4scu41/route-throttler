@@ -25,12 +25,11 @@ use P4scu41\RouteThrottler\Support\RequestContext;
 use P4scu41\RouteThrottler\Support\RequestHost;
 use P4scu41\RouteThrottler\Support\RouteIdentity;
 use P4scu41\RouteThrottler\Support\RouteOverrideResolver;
+use P4scu41\RouteThrottler\Support\ThrottlerName;
 use Symfony\Component\HttpFoundation\Response;
 
 final class ThrottleRouteRequests
 {
-    private const string THROTTLER_NAME_PATTERN = '/^[A-Za-z0-9_-]+\z/';
-
     private const string PROCESSED_ATTRIBUTE = '_route_throttler_processed_throttlers';
 
     public function __construct(
@@ -57,7 +56,7 @@ final class ThrottleRouteRequests
             throw new InvalidArgumentException('The route-throttler middleware accepts only one throttler name parameter.');
         }
 
-        if (preg_match(self::THROTTLER_NAME_PATTERN, $throttlerName) !== 1) {
+        if (! ThrottlerName::isValid($throttlerName)) {
             throw new InvalidArgumentException("Invalid throttler name [{$throttlerName}]: names must match ^[A-Za-z0-9_-]+$.");
         }
 
