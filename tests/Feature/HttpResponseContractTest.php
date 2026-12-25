@@ -652,3 +652,37 @@ it('passes the request downstream when every entry is unlimited', function () {
         ->and($response->headers->has('X-RateLimit-Limit'))->toBeFalse()
         ->and($response->headers->has('X-RateLimit-Remaining'))->toBeFalse();
 });
+
+it('computes allowed remaining headers from hit without calling RateLimiter::remaining', function () {
+    setHttpContractConfig([
+        'hit-remaining' => [
+            ['max_attempts' => 3, 'window_seconds' => 60],
+            ['max_attempts' => 2, 'window_seconds' => 60],
+        ],
+    ]);
+
+    $limiter = new class(app('cache')->store()) extends RateLimiterInstance
+    {
+        public int $remainingCalls = 0;
+
+        public function remaining($key, $maxAttempts)
+        {
+            $this->remainingCalls++;
+
+            return parent::remaining($key, $maxAttempts);
+        }
+    };
+
+    $this->app->instance(RateLimiterInstance::class, $limiter);
+
+    Route::get('/hit-remaining', fn () => 'ok')
+        ->middleware('route-throttler:hit-remaining');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.118'])
+        ->get('http://example.test/hit-remaining')
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Limit', '2')
+        ->assertHeader('X-RateLimit-Remaining', '1');
+
+    expect($limiter->remainingCalls)->toBe(0);
+});
