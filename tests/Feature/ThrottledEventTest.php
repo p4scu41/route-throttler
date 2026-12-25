@@ -256,3 +256,36 @@ it('sets a null route name for an unmatched route name while keeping the matched
     expect($event->requestContext->routeName)->toBeNull()
         ->and($event->requestContext->routeUri)->toBe('events/unnamed');
 });
+
+it('ignores synthetic cached route names in the event RequestContext', function (string $routeName) {
+    setThrottledEventConfig([
+        'event-cached-route' => [
+            'max_attempts' => 1,
+            'window_seconds' => 60,
+        ],
+    ]);
+
+    Route::get('/events/cached-route', fn () => 'ok')
+        ->name($routeName)
+        ->middleware('route-throttler:event-cached-route');
+
+    Event::fake([RequestThrottled::class]);
+
+    $url = 'http://example.test/events/cached-route';
+
+    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.185']);
+    $this->get($url)->assertOk();
+    $this->get($url)->assertStatus(429);
+
+    /** @var array{0: RequestThrottled} $arguments */
+    $arguments = Event::dispatched(RequestThrottled::class)->first();
+    $event = $arguments[0];
+
+    expect($event->requestContext->routeName)->toBeNull()
+        ->and($event->requestContext->routeUri)->toBe('events/cached-route');
+})->with([
+    'generated route name' => 'generated::abc123',
+    'prefixed generated route name' => 'admin.generated::abc123',
+    'bare group prefix name' => 'admin.',
+    'trailing-dot route name' => 'users.show.',
+]);

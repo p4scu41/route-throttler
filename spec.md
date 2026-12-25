@@ -887,7 +887,7 @@ final readonly class RequestContext
 
 - `method` is the HTTP method.
 - `path` is the request path.
-- `routeName` is the matched route name, if any.
+- `routeName` is the matched route's stable name, if any; synthetic names assigned by Laravel's route cache to unnamed routes that contain `generated::` or end with `.` are ignored and reported as `null`.
 - `routeUri` is the matched route URI, if any.
 - `domain` is the normalized request host described in section 8.1.
 - `ip` is the client IP, resolved through `$request->ip()` and therefore

@@ -688,7 +688,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 - **Description:** Every rejected request dispatches a `RequestThrottled` event exactly once with scalar readonly `RequestContext` and `RateLimitContext` payloads, before rendering or throwing the rejection response.
 - **Requirements:**
   - Event `P4scu41\RouteThrottler\Events\RequestThrottled` and `RequestContext` are provided by Feature 2.
-  - `method` is the HTTP method; `path` is the request path; `routeName` and `routeUri` are the matched route name and URI when available.
+  - `method` is the HTTP method; `path` is the request path; `routeName` is the matched route's stable non-empty name, ignoring route-cache synthetic names containing `generated::` or ending with `.`, when available; and `routeUri` is the matched route URI when available.
   - `domain` is the normalized request host (lowercased `$request->getHost()`, no port, no trailing dot); `ip` is `$request->ip()` subject to Laravel's trusted-proxy configuration.
   - Dispatch exactly once for every rejected request, after contexts are built and before the custom response is rendered or the default `ThrottleRequestsException` is thrown.
   - Dispatch for both custom response and default exception paths; never dispatch for allowed requests.
@@ -700,7 +700,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 - **Testing Requirements:**
   - Cover test cases 45–50 and 94 (listener exceptions) from `spec.md` section 17.
   - Verify the event is dispatched exactly once on rejection, not on allowed requests, and for custom response and default exception paths.
-  - Verify populated `RequestContext` and blocking `RateLimitContext`, including multiple exceeded entries and first-exceeded selection.
+  - Verify populated `RequestContext` and blocking `RateLimitContext`, including multiple exceeded entries and first-exceeded selection, plus cached unnamed routes ignoring synthetic `generated::` and trailing-dot route names in `routeName`.
   - Verify serialization/unserialization succeeds without the live request object and listener exceptions propagate unchanged.
 - **Acceptance criteria:**
   - Every rejected request dispatches `RequestThrottled` exactly once regardless of whether a custom response or default exception handles it.
