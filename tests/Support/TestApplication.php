@@ -28,6 +28,8 @@ final class TestApplication extends TestbenchApplication
      */
     private array $containerBindings = [];
 
+    private ?bool $forcedRunningInConsole = null;
+
     /**
      * @param  array<string, mixed>|null  $config
      * @param  array<string, mixed>  $instances
@@ -35,8 +37,14 @@ final class TestApplication extends TestbenchApplication
      * @param  list<class-string>  $providers
      * @param  (Closure(FoundationApplication): void)|null  $resolvingCallback
      */
-    public static function boot(?array $config = null, array $instances = [], array $bindings = [], array $providers = [], ?Closure $resolvingCallback = null): FoundationApplication
-    {
+    public static function boot(
+        ?array $config = null,
+        array $instances = [],
+        array $bindings = [],
+        array $providers = [],
+        ?Closure $resolvingCallback = null,
+        ?bool $runningInConsole = null,
+    ): FoundationApplication {
         $originalContainer = Container::getInstance();
         $originalFacadeApplication = Facade::getFacadeApplication();
 
@@ -50,6 +58,7 @@ final class TestApplication extends TestbenchApplication
         $application->routeThrottlerConfig = $config;
         $application->containerInstances = $instances;
         $application->containerBindings = $bindings;
+        $application->forcedRunningInConsole = $runningInConsole;
 
         try {
             return $application->createApplication();
@@ -57,6 +66,11 @@ final class TestApplication extends TestbenchApplication
             Container::setInstance($originalContainer);
             Facade::setFacadeApplication($originalFacadeApplication);
         }
+    }
+
+    public function runningInConsole()
+    {
+        return $this->forcedRunningInConsole ?? parent::runningInConsole();
     }
 
     protected function resolveApplicationConfiguration($app)

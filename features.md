@@ -731,7 +731,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 30: Service Provider Wiring
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** `RouteThrottlerServiceProvider` wires configuration merge and publishing, boot validation, middleware alias and priority registration, container-resolved `RateLimiter`, and event dispatch through Laravel's integration points.
 - **Requirements:**
   - Merge `config/route-throttler.php` under `route-throttler` with the deep-merge `defaults` and replacing `throttlers` rules delivered in Feature 3.
@@ -752,7 +752,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 31: README and Boost Skill Documentation
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** README and the bundled Boost skill document the final public API, behavior, examples, and event privacy responsibilities, delivered in the same release as the implementation.
 - **Requirements:**
   - Deliver README, the bundled Boost skill, config, provider, middleware, contracts, and event in the same release and document the final public API.
@@ -769,7 +769,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 
 ### Feature 32: Pest and Orchestra Testbench Test Suite and Quality Gates
 
-- **Status:** Pending
+- **Status:** Done
 - **Description:** The package is covered by a Pest and Orchestra Testbench test suite using a controllable clock and cache isolation, following the proposed test layout, with full lint, static analysis, and type coverage checks passing.
 - **Requirements:**
   - Use Pest and Orchestra Testbench, consistent with the repository.
