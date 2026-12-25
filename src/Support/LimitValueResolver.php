@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use InvalidArgumentException;
 use P4scu41\RouteThrottler\Contracts\KeyResolver;
 use P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver;
+use P4scu41\RouteThrottler\Contracts\RateLimitResponse;
 use P4scu41\RouteThrottler\Contracts\RoutesResolver;
 use P4scu41\RouteThrottler\Contracts\WindowSecondsResolver;
 use Throwable;
@@ -129,6 +130,17 @@ final class LimitValueResolver
         }
 
         return $entries;
+    }
+
+    public function response(string $configured): RateLimitResponse
+    {
+        $response = $this->instance($configured);
+
+        if (! $response instanceof RateLimitResponse) {
+            throw new InvalidArgumentException("Invalid response [{$configured}]: must resolve to a RateLimitResponse.");
+        }
+
+        return $response;
     }
 
     /**

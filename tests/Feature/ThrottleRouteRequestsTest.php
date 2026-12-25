@@ -8,7 +8,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Tests\Fixtures\ThrowingCacheStore;
-use P4scu41\RouteThrottler\Tests\Fixtures\TracksCallsRateLimitResponse;
 
 function setRouteThrottlerRuntimeConfig(array $throttlers, array $defaults = []): void
 {
@@ -256,25 +255,6 @@ it('shares one base bucket across routes, route groups, and GET/POST on the same
     $key = routeThrottlerIpBucketKey('shared', 1, 'example.test', $ip);
 
     expect($limiter->attempts($key))->toBe(4);
-});
-
-it('rejects unsupported custom response values at request time', function () {
-    setRouteThrottlerRuntimeConfig([
-        'unsupported' => [
-            'response' => TracksCallsRateLimitResponse::class,
-        ],
-    ]);
-
-    Route::get('/unsupported', fn () => 'ok')->middleware('route-throttler:unsupported');
-
-    $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.65']);
-    $this->withoutExceptionHandling();
-
-    expect(fn () => $this->get('http://example.test/unsupported'))
-        ->toThrow(
-            InvalidArgumentException::class,
-            'Throttler [unsupported] entry 1 response is not supported in this release unit.',
-        );
 });
 
 it('accepts explicit null routes and response values on base entries', function () {

@@ -18,16 +18,17 @@ it('selects the first exceeded bucket as blocking and uses the longest lockout f
     $limiter->hit('third', 60);
 
     $selection = (new RateLimitSelector)->select([
-        ['key' => 'first', 'maxAttempts' => 2, 'windowSeconds' => 30],
-        ['key' => 'second', 'maxAttempts' => 5, 'windowSeconds' => 120],
-        ['key' => 'third', 'maxAttempts' => 3, 'windowSeconds' => 60],
+        ['key' => 'first', 'maxAttempts' => 2, 'windowSeconds' => 30, 'response' => 'FirstResponse'],
+        ['key' => 'second', 'maxAttempts' => 5, 'windowSeconds' => 120, 'response' => 'SecondResponse'],
+        ['key' => 'third', 'maxAttempts' => 3, 'windowSeconds' => 60, 'response' => null],
     ], $limiter);
 
     expect($selection->blockingKey)->toBe('first')
         ->and($selection->maxAttempts)->toBe(2)
         ->and($selection->blockingRetryAfter)->toBe(30)
         ->and($selection->retryAfter)->toBe(120)
-        ->and($selection->resetAt)->toBe(Carbon::now()->getTimestamp() + 30);
+        ->and($selection->resetAt)->toBe(Carbon::now()->getTimestamp() + 30)
+        ->and($selection->response)->toBe('FirstResponse');
 });
 
 it('uses the first entry in effective order for equal lockouts', function () {
@@ -38,15 +39,16 @@ it('uses the first entry in effective order for equal lockouts', function () {
     $limiter->hit('second', 60);
 
     $selection = (new RateLimitSelector)->select([
-        ['key' => 'first', 'maxAttempts' => 2, 'windowSeconds' => 60],
-        ['key' => 'second', 'maxAttempts' => 5, 'windowSeconds' => 60],
+        ['key' => 'first', 'maxAttempts' => 2, 'windowSeconds' => 60, 'response' => null],
+        ['key' => 'second', 'maxAttempts' => 5, 'windowSeconds' => 60, 'response' => 'SecondResponse'],
     ], $limiter);
 
     expect($selection->blockingKey)->toBe('first')
         ->and($selection->maxAttempts)->toBe(2)
         ->and($selection->blockingRetryAfter)->toBe(60)
         ->and($selection->retryAfter)->toBe(60)
-        ->and($selection->resetAt)->toBe(Carbon::now()->getTimestamp() + 60);
+        ->and($selection->resetAt)->toBe(Carbon::now()->getTimestamp() + 60)
+        ->and($selection->response)->toBeNull();
 });
 
 it('uses in-place effective order for tied lockouts across base and override entries', function () {
@@ -72,15 +74,16 @@ it('uses in-place effective order for tied lockouts across base and override ent
     $limiter->hit($baseKey, 60);
 
     $selection = (new RateLimitSelector)->select([
-        ['key' => $overrideKey, 'maxAttempts' => 2, 'windowSeconds' => 60],
-        ['key' => $baseKey, 'maxAttempts' => 5, 'windowSeconds' => 60],
+        ['key' => $overrideKey, 'maxAttempts' => 2, 'windowSeconds' => 60, 'response' => 'OverrideResponse'],
+        ['key' => $baseKey, 'maxAttempts' => 5, 'windowSeconds' => 60, 'response' => 'BaseResponse'],
     ], $limiter);
 
     expect($selection->blockingKey)->toBe($overrideKey)
         ->and($selection->maxAttempts)->toBe(2)
         ->and($selection->blockingRetryAfter)->toBe(60)
         ->and($selection->retryAfter)->toBe(60)
-        ->and($selection->resetAt)->toBe(Carbon::now()->getTimestamp() + 60);
+        ->and($selection->resetAt)->toBe(Carbon::now()->getTimestamp() + 60)
+        ->and($selection->response)->toBe('OverrideResponse');
 });
 
 it('floors retry after at one second when the blocking lockout has expired', function () {
@@ -92,12 +95,13 @@ it('floors retry after at one second when the blocking lockout has expired', fun
     $limiter = new RateLimiter($store);
 
     $selection = (new RateLimitSelector)->select([
-        ['key' => 'expired', 'maxAttempts' => 1, 'windowSeconds' => 60],
+        ['key' => 'expired', 'maxAttempts' => 1, 'windowSeconds' => 60, 'response' => null],
     ], $limiter);
 
     expect($selection->blockingKey)->toBe('expired')
         ->and($selection->maxAttempts)->toBe(1)
         ->and($selection->blockingRetryAfter)->toBe(1)
         ->and($selection->retryAfter)->toBe(1)
-        ->and($selection->resetAt)->toBe($now);
+        ->and($selection->resetAt)->toBe($now)
+        ->and($selection->response)->toBeNull();
 });

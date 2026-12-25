@@ -7,16 +7,21 @@ namespace P4scu41\RouteThrottler\Http\Middleware;
 use Closure;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Container\Container;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route;
 use InvalidArgumentException;
+use P4scu41\RouteThrottler\Events\RequestThrottled;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Support\DefinitionResolver;
 use P4scu41\RouteThrottler\Support\EffectiveLimitEntry;
 use P4scu41\RouteThrottler\Support\LimitValueResolver;
 use P4scu41\RouteThrottler\Support\MaxAttempts;
+use P4scu41\RouteThrottler\Support\RateLimitContext;
 use P4scu41\RouteThrottler\Support\RateLimitKey;
 use P4scu41\RouteThrottler\Support\RateLimitSelector;
+use P4scu41\RouteThrottler\Support\RequestContext;
 use P4scu41\RouteThrottler\Support\RequestHost;
 use P4scu41\RouteThrottler\Support\RouteIdentity;
 use P4scu41\RouteThrottler\Support\RouteOverrideResolver;
@@ -26,12 +31,15 @@ final class ThrottleRouteRequests
 {
     private const string THROTTLER_NAME_PATTERN = '/^[A-Za-z0-9_-]+\z/';
 
+    private const string PROCESSED_ATTRIBUTE = '_route_throttler_processed_throttlers';
+
     public function __construct(
         private readonly DefinitionResolver $definitions,
         private readonly RateLimiter $limiter,
         private readonly Container $container,
         private readonly RouteOverrideResolver $overrides,
         private readonly RateLimitSelector $selector,
+        private readonly Dispatcher $events,
     ) {}
 
     /**
@@ -59,6 +67,16 @@ final class ThrottleRouteRequests
             throw new InvalidArgumentException("Unknown throttler [{$throttlerName}].");
         }
 
+        $processedThrottlers = $request->attributes->get(self::PROCESSED_ATTRIBUTE);
+        $processedThrottlers = is_array($processedThrottlers) ? $processedThrottlers : [];
+
+        if (in_array($throttlerName, $processedThrottlers, true)) {
+            return $next($request);
+        }
+
+        $processedThrottlers[] = $throttlerName;
+        $request->attributes->set(self::PROCESSED_ATTRIBUTE, $processedThrottlers);
+
         /** @var array<string, mixed> $config */
         $config = config('route-throttler', []);
         $definition = $this->definitions->resolve($throttlerName, $config);
@@ -70,10 +88,6 @@ final class ThrottleRouteRequests
         $routeIdentity = null;
 
         foreach ($effectiveEntries as $entry) {
-            if ($entry->response !== null) {
-                throw new InvalidArgumentException("Throttler [{$throttlerName}] entry {$entry->bucketIndex} response is not supported in this release unit.");
-            }
-
             $maxAttempts = $this->resolveMaxAttempts($entry, $request, $resolvers);
 
             if ($maxAttempts instanceof MaxAttempts) {
@@ -114,6 +128,7 @@ final class ThrottleRouteRequests
                 'key' => $bucketKey,
                 'maxAttempts' => $maxAttempts,
                 'windowSeconds' => $windowSeconds,
+                'response' => $entry->response,
             ];
         }
 
@@ -127,13 +142,34 @@ final class ThrottleRouteRequests
 
         if ($exceededBuckets !== []) {
             $selection = $this->selector->select($exceededBuckets, $this->limiter);
+            $rateLimitContext = new RateLimitContext(
+                throttler: $definition->name,
+                maxAttempts: $selection->maxAttempts,
+                remaining: 0,
+                retryAfter: $selection->blockingRetryAfter,
+                resetAt: $selection->resetAt,
+            );
 
-            throw new ThrottleRequestsException('Too Many Attempts.', null, [
+            $this->events->dispatch(new RequestThrottled(
+                requestContext: $this->requestContext($request),
+                context: $rateLimitContext,
+            ));
+
+            $headers = [
                 'X-RateLimit-Limit' => (string) $selection->maxAttempts,
                 'X-RateLimit-Remaining' => '0',
                 'Retry-After' => (string) $selection->retryAfter,
                 'X-RateLimit-Reset' => (string) $selection->resetAt,
-            ]);
+            ];
+
+            if ($selection->response !== null) {
+                $response = $resolvers->response($selection->response)->toResponse($request, $rateLimitContext);
+                $this->mergeMissingHeaders($response, $headers);
+
+                return $response;
+            }
+
+            throw new ThrottleRequestsException('Too Many Attempts.', null, $headers);
         }
 
         foreach ($buckets as $bucket) {
@@ -150,7 +186,7 @@ final class ThrottleRouteRequests
     }
 
     /**
-     * @param  non-empty-list<array{key: string, maxAttempts: int, windowSeconds: int}>  $buckets
+     * @param  non-empty-list<array{key: string, maxAttempts: int, windowSeconds: int, response: ?string}>  $buckets
      */
     private function applyAllowedRateLimitHeaders(Response $response, array $buckets): void
     {
@@ -180,6 +216,45 @@ final class ThrottleRouteRequests
 
         $headers->set('X-RateLimit-Limit', (string) $maxAttempts);
         $headers->set('X-RateLimit-Remaining', (string) $remaining);
+    }
+
+    private function requestContext(Request $request): RequestContext
+    {
+        $route = $request->route();
+        $routeName = null;
+        $routeUri = null;
+
+        if ($route instanceof Route) {
+            $name = $route->getName();
+            $routeName = is_string($name)
+                && $name !== ''
+                && ! str_contains($name, 'generated::')
+                && ! str_ends_with($name, '.')
+                ? $name
+                : null;
+            $routeUri = $route->uri();
+        }
+
+        return new RequestContext(
+            method: $request->getMethod(),
+            path: $request->path(),
+            routeName: $routeName,
+            routeUri: $routeUri,
+            domain: RequestHost::fromRequest($request),
+            ip: $request->ip(),
+        );
+    }
+
+    /**
+     * @param  array<string, string>  $headers
+     */
+    private function mergeMissingHeaders(Response $response, array $headers): void
+    {
+        foreach ($headers as $name => $value) {
+            if (! $response->headers->has($name)) {
+                $response->headers->set($name, $value);
+            }
+        }
     }
 
     private function resolveMaxAttempts(EffectiveLimitEntry $entry, Request $request, LimitValueResolver $resolvers): int|MaxAttempts
