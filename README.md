@@ -14,7 +14,11 @@ composer require p4scu41/route-throttler
 php artisan vendor:publish --tag=route-throttler-config # or --tag=route-throttler
 ```
 
-`P4scu41\RouteThrottler\RouteThrottlerServiceProvider` is auto-discovered and registers the `route-throttler` middleware alias. Install `laravel/sanctum` only when using the `sanctum` key strategy.
+`P4scu41\RouteThrottler\RouteThrottlerServiceProvider` is auto-discovered and registers the `route-throttler` middleware alias. The package never requires Sanctum. Install it only when using the `sanctum` key strategy:
+
+```bash
+composer require laravel/sanctum
+```
 
 ## Configuration
 
@@ -121,7 +125,7 @@ use P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests;
 | `'sanctum'` | `'token:<id>'` when `currentAccessToken()->getKey()` is non-empty | `'user:<authId>'` for transient tokens or users without `currentAccessToken()`; `'ip:<ip>'` for guests or empty identifiers. Never reads plaintext token, hash, or abilities. |
 | `KeyResolver` | Return value of `resolve(Request $request)` | Must be a non-empty string (`UnexpectedValueException` otherwise). |
 
-Every bucket includes the normalized request host (`$request->getHost()`, lowercased, port removed, trailing dot stripped). Configure `$middleware->trustHosts(...)` (or a reverse-proxy host allowlist) and trusted proxies so clients cannot spoof `Host` headers to obtain fresh budgets.
+Every bucket includes the normalized request host (`$request->getHost()`, lowercased, port removed, trailing dot stripped). Configure `$middleware->trustHosts(...)` (or a reverse-proxy host allowlist) and Laravel's trusted-proxy settings so clients cannot spoof `Host` headers to obtain fresh budgets.
 
 ## Unlimited Entries & Window TTL
 
@@ -187,7 +191,7 @@ For custom responses, implement `RateLimitResponse::toResponse(Request $request,
 
 Every rejected request dispatches `P4scu41\RouteThrottler\Events\RequestThrottled` once after building contexts and before rendering a custom response or throwing `ThrottleRequestsException` (never on allowed requests; listener exceptions propagate unchanged). The payload contains immutable scalar snapshots safe for queued listeners—never the live `Request`, `Route`, models, session, files, closures, or `Response`:
 
-- `$event->requestContext` (`RequestContext`): `method`, `path`, `routeName` (`null` if unnamed or synthetic `generated::` / trailing `.`), `routeUri`, `domain`, `ip` (from `$request->ip()`, **unredacted personal data**—listeners own retention/redaction).
+- `$event->requestContext` (`RequestContext`): `method`, `path`, `routeName` (`null` if unnamed or synthetic `generated::` / trailing `.`), `routeUri`, `domain`, `ip` (from `$request->ip()`, **unredacted personal data**—listeners own retention and redaction).
 - `$event->context` (`RateLimitContext`): `throttler`, `maxAttempts`, `remaining` (`0`), `retryAfter` (blocking entry, min `1`), `resetAt`.
 
 ```php
@@ -210,7 +214,13 @@ final class RecordThrottledRequest implements ShouldQueue
 
 ## Extension Points & Container Bindings
 
-All contracts live in `P4scu41\RouteThrottler\Contracts`:
+The contracts are:
+
+- `P4scu41\RouteThrottler\Contracts\KeyResolver`
+- `P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver`
+- `P4scu41\RouteThrottler\Contracts\WindowSecondsResolver`
+- `P4scu41\RouteThrottler\Contracts\RoutesResolver`
+- `P4scu41\RouteThrottler\Contracts\RateLimitResponse`
 
 ```php
 interface KeyResolver { public function resolve(Request $request): string; }
@@ -307,7 +317,7 @@ During `boot()` in both web and console contexts (including `config:cache`), the
 - **Middleware alias:** `route-throttler` (`P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests`)
 - **Config / tags:** `route-throttler` (`config/route-throttler.php`), tags `route-throttler`, `route-throttler-config`
 - **Contracts (`P4scu41\RouteThrottler\Contracts`):** `KeyResolver`, `MaxAttemptsResolver`, `WindowSecondsResolver`, `RoutesResolver`, `RateLimitResponse`
-- **Support (`P4scu41\RouteThrottler\Support`):** `MaxAttempts` (`Unlimited = 'unlimited'`), `RateLimitContext`, `RequestContext`
+- **Support (`P4scu41\RouteThrottler\Support`):** `MaxAttempts` (`Unlimited = 'unlimited'`), `P4scu41\RouteThrottler\Support\RateLimitContext`, `P4scu41\RouteThrottler\Support\RequestContext`
 - **Event:** `P4scu41\RouteThrottler\Events\RequestThrottled`
 
 ## Testing
