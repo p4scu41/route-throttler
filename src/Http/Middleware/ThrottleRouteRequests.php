@@ -168,21 +168,14 @@ final class ThrottleRouteRequests
         }
 
         $headers = $response->headers;
+        $upstreamRemaining = $headers->get('X-RateLimit-Remaining');
 
         if (
-            $headers->has('X-RateLimit-Limit')
-            && $headers->has('X-RateLimit-Remaining')
-            && $headers->has('X-RateLimit-Reset')
+            is_string($upstreamRemaining)
+            && preg_match('/^[0-9]+\z/', $upstreamRemaining) === 1
+            && (int) $upstreamRemaining < $remaining
         ) {
-            $upstreamRemaining = $headers->get('X-RateLimit-Remaining');
-
-            if (
-                is_string($upstreamRemaining)
-                && preg_match('/^[0-9]+\z/', $upstreamRemaining) === 1
-                && (int) $upstreamRemaining < $remaining
-            ) {
-                return;
-            }
+            return;
         }
 
         $headers->set('X-RateLimit-Limit', (string) $maxAttempts);

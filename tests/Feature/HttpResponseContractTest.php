@@ -171,6 +171,109 @@ it('preserves complete stricter upstream rate-limit headers case-insensitively',
         ->and($headers)->toHaveKey('x-RateLimit-Reset');
 });
 
+it('preserves stricter upstream limit and remaining headers without requiring reset', function () {
+    setHttpContractConfig([
+        'upstream-no-reset' => [
+            'max_attempts' => 5,
+            'window_seconds' => 60,
+        ],
+    ]);
+
+    Route::get('/upstream-no-reset', function () {
+        return response('ok', 200, [
+            'x-ratelimit-limit' => '3',
+            'x-ratelimit-remaining' => '0',
+        ]);
+    })->middleware('route-throttler:upstream-no-reset');
+
+    $response = $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.115'])
+        ->get('http://example.test/upstream-no-reset');
+
+    $response->assertOk()
+        ->assertHeader('x-ratelimit-limit', '3')
+        ->assertHeader('x-ratelimit-remaining', '0');
+
+    expect($response->baseResponse->headers->allPreserveCase())->toHaveKeys([
+        'x-ratelimit-limit',
+        'x-ratelimit-remaining',
+    ])->not->toHaveKey('X-RateLimit-Reset');
+});
+
+it('preserves a lower valid upstream remaining when limit and reset are absent', function () {
+    setHttpContractConfig([
+        'upstream-remaining-only' => [
+            'max_attempts' => 5,
+            'window_seconds' => 60,
+        ],
+    ]);
+
+    Route::get('/upstream-remaining-only', function () {
+        return response('ok', 200, [
+            'X-RateLimit-Remaining' => '1',
+        ]);
+    })->middleware('route-throttler:upstream-remaining-only');
+
+    $response = $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.116'])
+        ->get('http://example.test/upstream-remaining-only');
+
+    $response->assertOk()
+        ->assertHeader('X-RateLimit-Remaining', '1');
+
+    expect($response->headers->has('X-RateLimit-Limit'))->toBeFalse()
+        ->and($response->headers->has('X-RateLimit-Reset'))->toBeFalse();
+});
+
+it('preserves tighter inner throttler headers when throttlers are stacked', function () {
+    $this->freezeTime();
+
+    $now = Carbon::now()->getTimestamp();
+
+    setHttpContractConfig([
+        'stacked-outer' => [
+            'max_attempts' => 60,
+            'window_seconds' => 60,
+        ],
+        'stacked-inner' => [
+            'max_attempts' => 1,
+            'window_seconds' => 60,
+        ],
+    ]);
+
+    $handlerCalls = 0;
+
+    Route::get('/stacked-throttlers', function () use (&$handlerCalls) {
+        $handlerCalls++;
+
+        return 'ok';
+    })->middleware([
+        'route-throttler:stacked-outer',
+        'route-throttler:stacked-inner',
+    ]);
+
+    $ip = '203.0.113.117';
+    $url = 'http://example.test/stacked-throttlers';
+
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+
+    $this->get($url)
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Limit', '1')
+        ->assertHeader('X-RateLimit-Remaining', '0');
+
+    $this->get($url)
+        ->assertStatus(429)
+        ->assertHeader('X-RateLimit-Limit', '1')
+        ->assertHeader('X-RateLimit-Remaining', '0')
+        ->assertHeader('Retry-After', '60')
+        ->assertHeader('X-RateLimit-Reset', (string) ($now + 60));
+
+    $limiter = app(RateLimiterInstance::class);
+
+    expect($handlerCalls)->toBe(1)
+        ->and($limiter->attempts(httpContractBaseKey(1, 'stacked-outer', $ip)))->toBe(2)
+        ->and($limiter->attempts(httpContractBaseKey(1, 'stacked-inner', $ip)))->toBe(1);
+});
+
 it('replaces upstream rate-limit headers when remaining is not lower than the package value', function (string $upstreamRemaining) {
     setHttpContractConfig([
         'upstream-equal' => [
@@ -199,7 +302,7 @@ it('replaces upstream rate-limit headers when remaining is not lower than the pa
     'higher remaining' => '2',
 ]);
 
-it('does not treat partial or invalid upstream headers as stricter', function (array $upstream, ?string $expectedReset) {
+it('does not treat missing or invalid upstream remaining headers as stricter', function (array $upstream, string $expectedReset) {
     setHttpContractConfig([
         'upstream-replaced' => [
             'max_attempts' => 5,
@@ -216,19 +319,10 @@ it('does not treat partial or invalid upstream headers as stricter', function (a
 
     $response->assertOk()
         ->assertHeader('X-RateLimit-Limit', '5')
-        ->assertHeader('X-RateLimit-Remaining', '4');
-
-    if ($expectedReset === null) {
-        expect($response->headers->has('X-RateLimit-Reset'))->toBeFalse();
-    } else {
-        $response->assertHeader('X-RateLimit-Reset', $expectedReset);
-    }
+        ->assertHeader('X-RateLimit-Remaining', '4')
+        ->assertHeader('X-RateLimit-Reset', $expectedReset);
 })->with([
-    'partial set missing reset' => [[
-        'X-RateLimit-Limit' => '3',
-        'X-RateLimit-Remaining' => '0',
-    ], null],
-    'partial set with reset' => [[
+    'partial set with reset but no remaining' => [[
         'x-ratelimit-limit' => '3',
         'x-ratelimit-reset' => '999',
     ], '999'],
@@ -245,6 +339,11 @@ it('does not treat partial or invalid upstream headers as stricter', function (a
     'negative remaining' => [[
         'X-RateLimit-Limit' => '3',
         'X-RateLimit-Remaining' => '-1',
+        'X-RateLimit-Reset' => '999',
+    ], '999'],
+    'whitespace-padded remaining' => [[
+        'X-RateLimit-Limit' => '3',
+        'X-RateLimit-Remaining' => ' 1 ',
         'X-RateLimit-Reset' => '999',
     ], '999'],
 ]);

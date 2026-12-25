@@ -612,23 +612,24 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 ### Feature 25: Allowed Request Rate-Limit Headers and Upstream Preservation
 
 - **Status:** Done
-- **Description:** Allowed responses are returned unchanged with package rate-limit headers, except that a complete stricter upstream rate-limit header set is preserved.
+- **Description:** Allowed responses are returned unchanged with package rate-limit headers, except that a lower valid upstream or stacked `X-RateLimit-Remaining` header is preserved.
 - **Requirements:**
   - Return the allowed response unchanged with `X-RateLimit-Limit` and `X-RateLimit-Remaining` added.
   - `X-RateLimit-Remaining` is calculated after the current request has consumed an attempt and must never be negative.
-  - An upstream limit is stricter only when the downstream response already contains all three of `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`, the existing `X-RateLimit-Remaining` is a non-negative integer, and that value is lower than the package would set.
-  - When stricter, preserve the three existing headers and add none of the package's own headers.
+  - An upstream or stacked limit is stricter when the downstream response already contains `X-RateLimit-Remaining`, that value is a non-negative integer, and it is lower than the package would set. `X-RateLimit-Limit` and `X-RateLimit-Reset` are optional.
+  - When stricter, preserve existing downstream headers and add none of the package's own headers.
   - Compare header names case-insensitively.
-  - A partial upstream header set, or a non-numeric or negative `X-RateLimit-Remaining`, is not treated as stricter; the package sets its own `X-RateLimit-Limit` and `X-RateLimit-Remaining`, replacing same-name headers already present.
+  - A response without `X-RateLimit-Remaining`, or with a non-numeric, negative, equal, or higher value, is not treated as stricter; the package sets its own `X-RateLimit-Limit` and `X-RateLimit-Remaining`, replacing same-name headers already present.
   - With multiple active entries, headers represent the entry with the lowest remaining value; ties use the first entry in effective order.
   - Unlimited entries never contribute rate-limit headers; if every entry is unlimited, add no rate-limit headers and leave an existing upstream header untouched.
 - **Testing Requirements:**
   - Cover test cases 8, 51, 87, and 99–102 from `spec.md` section 17.
   - Verify allowed headers and remaining calculation, multi-entry lowest-remaining selection with first-effective-order ties, and all-unlimited behavior.
-  - Verify complete stricter upstream headers are preserved case-insensitively and partial/non-numeric/negative upstream headers are not treated as stricter.
+  - Verify a lower non-negative upstream `X-RateLimit-Remaining` is preserved case-insensitively with or without `X-RateLimit-Reset` and `X-RateLimit-Limit`, including stacked throttlers, and missing/non-numeric/negative/equal/higher remaining values are not treated as stricter.
 - **Acceptance criteria:**
   - Allowed responses contain correct `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers and never negative remaining values.
-  - Upstream stricter headers are preserved only under the documented complete-header conditions.
+  - A lower valid upstream or stacked `X-RateLimit-Remaining` is preserved without requiring other rate-limit headers, and existing headers are left untouched.
+  - Other upstream remaining values are replaced with package headers.
   - Multi-entry and all-unlimited success header behavior follows the documented selection rules.
 
 ### Feature 26: Blocked Request Default Response and Headers

@@ -518,9 +518,9 @@ Exactly `max_attempts` requests are allowed per window for each active limit ent
 
 ### 10.1 Allowed requests
 
-The response is returned unchanged, with these headers added. An upstream limit is considered stricter only when the downstream response already contains all three of `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset`, the existing `X-RateLimit-Remaining` is a non-negative integer, and that value is lower than the package would set. In that case the three existing headers are preserved and the package adds none of its own. Header names are compared case-insensitively.
+The response is returned unchanged, with these headers added. An upstream or stacked limit is considered stricter when the downstream response already contains `X-RateLimit-Remaining`, that value is a non-negative integer, and it is lower than the package would set. `X-RateLimit-Limit` and `X-RateLimit-Reset` are optional; in that case existing headers are preserved and the package adds none of its own. Header names are compared case-insensitively.
 
-A partial set of upstream headers, or a non-numeric or negative `X-RateLimit-Remaining`, is not treated as stricter. In that case the package sets its own `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers, replacing same-name headers already present.
+A response without `X-RateLimit-Remaining`, or with a non-numeric, negative, equal, or higher value, is not treated as stricter. In that case the package sets its own `X-RateLimit-Limit` and `X-RateLimit-Remaining` headers, replacing same-name headers already present.
 
 ```http
 X-RateLimit-Limit: 5
@@ -1261,7 +1261,7 @@ Feature tests must cover at least:
 84. `RoutesResolver` output using `key = sanctum` fails at request time when Sanctum is unavailable.
 85. An application-defined placement after `Authorize` is preserved and supports authorization-dependent resolvers.
 86. Ties across base and override entries follow the in-place effective order.
-87. An upstream response containing all three rate-limit headers with a lower, non-negative integer `X-RateLimit-Remaining` preserves the upstream headers.
+87. An upstream or stacked response containing a lower, non-negative integer `X-RateLimit-Remaining` preserves the existing rate-limit headers, even when `X-RateLimit-Limit` or `X-RateLimit-Reset` is absent.
 88. Two routes that apply the same named throttler, including routes in a route group on the same host, share one base bucket per identity.
 89. A matched route override uses a route-specific bucket that does not consume the base entry's shared budget on other routes.
 90. Two different routes with route overrides use separate buckets even when their override values are identical.
@@ -1273,7 +1273,7 @@ Feature tests must cover at least:
 96. Configured and middleware throttler names containing dots, colons, or commas are rejected at boot or request time respectively.
 97. A route override URI includes the route group prefix, such as `parent/test2`; root and method-qualified root URIs such as `/`, `GET_/`, `MKCOL_/`, and `M-SEARCH_/`, and embedded-placeholder URIs such as `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}` are accepted static keys, while single-segment forms such as `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected.
 98. A domain-qualified route override key applies only on its host and is preferred over the matching domain-agnostic key; mixed-case host keys are normalized to lowercase during validation, and keys that collide after normalization are rejected at boot.
-99. A partial upstream set of rate-limit headers, or a non-numeric or negative `X-RateLimit-Remaining`, is not treated as stricter; the package sets its own headers.
+99. A response without `X-RateLimit-Remaining`, or with a non-numeric, negative, equal, or higher `X-RateLimit-Remaining`, is not treated as stricter; the package sets its own headers.
 100. Multi-entry success headers use the entry with the lowest remaining value. 101. Equal remaining values in multi-entry success headers use the first entry in effective order.
 102. An all-unlimited throttler adds no rate-limit headers, dispatches no event, and leaves an existing upstream rate-limit header untouched.
 103. A response-only route override uses its own route-specific bucket.
