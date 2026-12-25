@@ -10,6 +10,11 @@ final class RequestHost
 {
     public static function fromRequest(Request $request): string
     {
-        return rtrim(strtolower($request->getHost()), '.');
+        return self::normalize($request->getHost());
+    }
+
+    public static function normalize(string $host): string
+    {
+        return rtrim(strtolower($host), '.');
     }
 }
