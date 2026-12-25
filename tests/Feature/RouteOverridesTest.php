@@ -1166,6 +1166,48 @@ it('clears inherited custom responses from RoutesResolver override entries with 
     expect(TracksCallsRateLimitResponse::$calls)->toBe(0);
 });
 
+it('validates every dynamic override before checking or incrementing any base bucket', function () {
+    ConfigurableRoutesResolver::$entries = [
+        ['unknown' => true],
+    ];
+
+    setRouteOverrideConfig([
+        'prevalidate-dynamic' => [
+            [
+                'max_attempts' => 1,
+                'window_seconds' => 60,
+            ],
+            [
+                'max_attempts' => 5,
+                'routes' => ConfigurableRoutesResolver::class,
+            ],
+        ],
+    ]);
+
+    $handlerCalls = 0;
+
+    Route::get('/prevalidate-dynamic', function () use (&$handlerCalls) {
+        $handlerCalls++;
+
+        return 'ok';
+    })->middleware('route-throttler:prevalidate-dynamic');
+
+    $ip = '203.0.113.38';
+    $firstBaseKey = BucketKey::base('prevalidate-dynamic', 1, 'example.test', 'ip', $ip);
+    $limiter = app(RateLimiterInstance::class);
+    $limiter->hit($firstBaseKey, 60);
+
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+    $this->withoutExceptionHandling();
+
+    expect(fn () => $this->get('http://example.test/prevalidate-dynamic'))
+        ->toThrow(UnexpectedValueException::class, ConfigurableRoutesResolver::class);
+
+    expect($handlerCalls)->toBe(0)
+        ->and($limiter->attempts($firstBaseKey))->toBe(1)
+        ->and($limiter->attempts(BucketKey::base('prevalidate-dynamic', 2, 'example.test', 'ip', $ip)))->toBe(0);
+});
+
 it('propagates RoutesResolver exceptions unchanged', function () {
     $failure = new RuntimeException('routes resolver failure');
     ThrowingRoutesResolver::$failure = $failure;

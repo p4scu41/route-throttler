@@ -14,6 +14,7 @@ use P4scu41\RouteThrottler\Support\ConfigurationMerger;
 use P4scu41\RouteThrottler\Support\ConfigurationValidator;
 use P4scu41\RouteThrottler\Support\DefinitionResolver;
 use P4scu41\RouteThrottler\Support\MiddlewarePriority;
+use P4scu41\RouteThrottler\Support\RateLimitSelector;
 use P4scu41\RouteThrottler\Support\RouteOverrideMatcher;
 use P4scu41\RouteThrottler\Support\RouteOverrideResolver;
 use P4scu41\RouteThrottler\Support\SanctumKey;
@@ -35,6 +36,10 @@ class RouteThrottlerServiceProvider extends ServiceProvider
 
         if (! $this->app->bound(RouteOverrideMatcher::class)) {
             $this->app->singleton(RouteOverrideMatcher::class);
+        }
+
+        if (! $this->app->bound(RateLimitSelector::class)) {
+            $this->app->singleton(RateLimitSelector::class);
         }
 
         if (! $this->app->bound(ThrottleValueGate::class)) {

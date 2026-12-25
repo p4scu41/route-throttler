@@ -52,12 +52,14 @@ it('allows exactly max_attempts requests, rejects the next, and does not consume
     $first = $this->get($url);
     $first->assertStatus(201)
         ->assertSee('ok')
-        ->assertHeader('X-Downstream', 'yes');
+        ->assertHeader('X-Downstream', 'yes')
+        ->assertHeader('X-RateLimit-Limit', '2')
+        ->assertHeader('X-RateLimit-Remaining', '1');
 
-    expect($first->headers->has('X-RateLimit-Limit'))->toBeFalse()
-        ->and($first->headers->has('X-RateLimit-Remaining'))->toBeFalse();
-
-    $this->get($url)->assertStatus(201);
+    $this->get($url)
+        ->assertStatus(201)
+        ->assertHeader('X-RateLimit-Limit', '2')
+        ->assertHeader('X-RateLimit-Remaining', '0');
 
     $key = routeThrottlerIpBucketKey('limited', 1, 'example.test', $ip);
     $timerBeforeRejection = app('cache')->store()->get($key.':timer');
