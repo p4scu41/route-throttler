@@ -20,7 +20,7 @@ php artisan vendor:publish --tag=route-throttler-config # or --tag=route-throttl
 
 Configuration lives in `config/route-throttler.php` under the `route-throttler` key.
 
-- **Merge behavior (uncached):** `defaults` merges key by key (`array_replace`) with package defaults. Defining `throttlers` (even `[]`) replaces all package examples; omitting `throttlers` keeps the examples (`login`, `registration`, `health`, `api`, `admin`).
+- **Merge behavior (uncached):** `defaults` merges key by key (`array_replace`) with package defaults. `throttlers` defaults to `[]` and is replaced as a whole when defined by your application.
 - **Cached config (`config:cache`):** merging is skipped and the cached array is used as-is.
 - **Entry shapes:** a named throttler is an associative array (single entry), a sequential list (multi-entry; all entries must pass), or `[]` (single entry inheriting `defaults`). Throttler names are case-sensitive, match `^[A-Za-z0-9_-]+$`, and are looked up directly (no dot notation).
 - **Env vars in package defaults:** `ROUTE_THROTTLER_KEY` (`'ip'`), `ROUTE_THROTTLER_MAX_ATTEMPTS` (`60`), `ROUTE_THROTTLER_WINDOW_SECONDS` (`60`).

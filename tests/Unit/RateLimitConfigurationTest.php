@@ -157,12 +157,7 @@ it('ships the documented configuration file', function () {
             'window_seconds' => 60,
             'response' => null,
         ])
-        ->and(array_keys($config['throttlers']))->toBe(['login', 'registration', 'health', 'api', 'admin'])
-        ->and($config['throttlers']['login'])->toBe(['max_attempts' => 3])
-        ->and($config['throttlers']['registration'])->toBe(['max_attempts' => 5, 'window_seconds' => 120])
-        ->and($config['throttlers']['health'])->toBe(['max_attempts' => MaxAttempts::Unlimited])
-        ->and($config['throttlers']['api'])->toHaveCount(2)
-        ->and($config['throttlers']['admin']['routes'])->toHaveKeys(['admin.users.index', 'admin.users.show', 'POST_users']);
+        ->and($config['throttlers'])->toBe([]);
 });
 
 it('merges defaults key by key and replaces throttlers when provided', function () {
@@ -209,7 +204,7 @@ it('merges configuration through the provider and registers publish tags', funct
         'window_seconds' => 60,
         'response' => null,
     ])
-        ->and(array_keys($config['throttlers']))->toBe(['login', 'registration', 'health', 'api', 'admin']);
+        ->and($config['throttlers'])->toBe([]);
 
     $app = TestApplication::boot([
         'throttlers' => [
@@ -249,13 +244,36 @@ it('boots valid configuration from a cached configuration snapshot', function ()
     ]);
 
     expect($cachedApplication['config']->get('route-throttler.defaults.key'))->toBe('ip')
-        ->and($cachedApplication['config']->get('route-throttler.throttlers'))->toHaveKeys(['login', 'registration', 'health', 'api', 'admin']);
+        ->and($cachedApplication['config']->get('route-throttler.throttlers'))->toBe([]);
 });
 
 it('resolves named throttler definitions with defaults inheritance and stable positions', function () {
     /** @var DefinitionResolver $resolver */
     $resolver = app(DefinitionResolver::class);
-    $config = config('route-throttler');
+    $config = [
+        'defaults' => [
+            'key' => 'ip',
+            'max_attempts' => 60,
+            'window_seconds' => 60,
+            'response' => null,
+        ],
+        'throttlers' => [
+            'login' => [
+                'max_attempts' => 3,
+            ],
+            'api' => [
+                [
+                    'max_attempts' => 60,
+                    'window_seconds' => 60,
+                ],
+                [
+                    'key' => 'user',
+                    'max_attempts' => 1000,
+                    'window_seconds' => 3600,
+                ],
+            ],
+        ],
+    ];
 
     $login = $resolver->resolve('login', $config);
     expect($login->name)->toBe('login')

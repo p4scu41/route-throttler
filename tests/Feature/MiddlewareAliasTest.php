@@ -18,6 +18,10 @@ it('registers the route-throttler middleware alias through the router', function
 });
 
 it('runs a route using the route-throttler alias with a valid throttler name', function () {
+    config()->set('route-throttler.throttlers', [
+        'registration' => ['max_attempts' => 5, 'window_seconds' => 120],
+    ]);
+
     Route::get('/route-throttler-valid', function () {
         return 'valid';
     })->middleware('route-throttler:registration');
@@ -92,6 +96,10 @@ it('rejects missing and extra direct middleware parameters before calling next',
 });
 
 it('delegates to next for a valid direct middleware invocation', function () {
+    config()->set('route-throttler.throttlers', [
+        'login' => ['max_attempts' => 3],
+    ]);
+
     $middleware = app(ThrottleRouteRequests::class);
     $request = Request::create('/direct', 'GET');
     $nextCalled = false;
