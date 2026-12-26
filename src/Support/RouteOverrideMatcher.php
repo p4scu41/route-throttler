@@ -72,6 +72,7 @@ final class RouteOverrideMatcher
             }
 
             $normalizedKeys[$normalizedKey] = true;
+
             // A single entry is shorthand for a one-entry list, as for throttler definitions.
             if (is_array($value) && $value !== [] && ! array_is_list($value)) {
                 $value = [$value];
