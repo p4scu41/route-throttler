@@ -187,6 +187,41 @@ Default blocked behavior throws `Illuminate\Http\Exceptions\ThrottleRequestsExce
 
 For custom responses, implement `RateLimitResponse::toResponse(Request $request, RateLimitContext $context): Response`. The blocking entry determines which response runs (`null` throws the default exception even if another entry sets a custom response). `$context` describes only the blocking entry, so the `Retry-After` header may be longer than `$context->retryAfter`. Status and body are preserved as returned (non-`429` is allowed), standard headers are merged only when missing, and exceptions propagate unchanged.
 
+## Inspecting & Clearing Buckets (`ThrottlerInspector`)
+
+`P4scu41\RouteThrottler\Support\ThrottlerInspector` computes, reads, and clears a single bucket, for example to unlock a client after a support request. Resolve it from the container:
+
+```php
+use P4scu41\RouteThrottler\Support\ThrottlerInspector;
+
+$inspector = app(ThrottlerInspector::class);
+
+// First entry of the "login" throttler, keyed by client IP.
+$state = $inspector->inspect('login', 1, 'example.com', 'ip', '203.0.113.50', maxAttempts: 10);
+// ['key' => 'route-throttler:...', 'attempts' => 2, 'remaining' => 8, 'available_in' => 60]
+
+$inspector->clear('login', 1, 'example.com', 'ip', '203.0.113.50');
+
+// Route override "1.0" of the "admin" throttler, for user 42.
+$inspector->clear('admin', '1.0', 'example.com', 'user', '42', routeIdentity: 'admin.users.index');
+```
+
+| Method | Returns |
+| --- | --- |
+| `key(...)` | The cache key of the bucket. |
+| `inspect(..., ?int $maxAttempts = null)` | `key`, `attempts`, `remaining`, and `available_in` (seconds). Reading does not consume an attempt. |
+| `clear(...)` | Resets the bucket's counter and timer, and returns its key. |
+
+All three take `$throttler`, `$bucketIndex`, `$host`, `$keyStrategy`, `$identifier`, and an optional `$routeIdentity`. They must match the values the middleware used, as described in [Bucket Scoping & Keys](#bucket-scoping--keys):
+
+- **`$bucketIndex`:** `1`, `2`, ... for base entries, or `'1.0'`, `'1.1'`, ... for route overrides.
+- **`$host`:** the request host without a port. It is lowercased and its trailing dot is removed.
+- **`$keyStrategy`:** `'ip'`, `'user'`, `'sanctum'`, or `'custom:<configured class or binding>'`.
+- **`$identifier`:** the resolved identity. For `sanctum`, include the prefix (`token:<id>`, `user:<id>`, or `ip:<ip>`).
+- **`$routeIdentity`:** pass it only for route overrides. Use the route name, or `METHOD|routeUri` for unnamed routes (`HEAD` counts as `GET`).
+
+The inspector does not read your configuration and performs no authorization. `remaining` is `null` unless you pass `maxAttempts`, a mismatched argument points to a different (usually empty) bucket without an error, and any endpoint or command that calls `clear()` should be restricted to trusted operators.
+
 ## Events
 
 Every rejected request dispatches `P4scu41\RouteThrottler\Events\RequestThrottled` once after building contexts and before rendering a custom response or throwing `ThrottleRequestsException` (never on allowed requests; listener exceptions propagate unchanged). The payload contains immutable scalar snapshots safe for queued listeners—never the live `Request`, `Route`, models, session, files, closures, or `Response`:
@@ -309,7 +344,7 @@ During `boot()` in both web and console contexts (including `config:cache`), the
 - **Middleware alias:** `route-throttler` (`P4scu41\RouteThrottler\Http\Middleware\ThrottleRouteRequests`)
 - **Config / tags:** `route-throttler` (`config/route-throttler.php`), tags `route-throttler`, `route-throttler-config`
 - **Contracts (`P4scu41\RouteThrottler\Contracts`):** `KeyResolver`, `MaxAttemptsResolver`, `WindowSecondsResolver`, `RoutesResolver`, `RateLimitResponse`
-- **Support (`P4scu41\RouteThrottler\Support`):** `MaxAttempts` (`Unlimited = 'unlimited'`), `P4scu41\RouteThrottler\Support\RateLimitContext`, `P4scu41\RouteThrottler\Support\RequestContext`
+- **Support (`P4scu41\RouteThrottler\Support`):** `MaxAttempts` (`Unlimited = 'unlimited'`), `P4scu41\RouteThrottler\Support\RateLimitContext`, `P4scu41\RouteThrottler\Support\RequestContext`, `ThrottlerInspector`
 - **Event:** `P4scu41\RouteThrottler\Events\RequestThrottled`
 
 ## Testing
