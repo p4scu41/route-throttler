@@ -132,7 +132,7 @@ A matching override **replaces** its base entry on that route, inherits omitted 
 ```
 
 - Keys are a route name, `METHOD_uri`, or URI, each optionally prefixed with `host:`. No wildcards. Omit the leading slash, except for the root route `/`.
-- Each value is a non-empty **list** of entries. All of them must pass.
+- Each value is one entry, or a non-empty list of entries that must all pass.
 - The first match wins: `host:name`, `host:METHOD_uri`, `host:uri`, `name`, `METHOD_uri`, `uri`.
 - `HEAD` tries `HEAD_` keys, then `GET_` keys.
 - `'response' => null` clears an inherited response. `routes` is not allowed in `defaults` or in an override.

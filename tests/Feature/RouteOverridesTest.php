@@ -1236,3 +1236,19 @@ it('propagates RoutesResolver exceptions unchanged', function () {
 
     expect($caught)->toBe($failure);
 });
+
+it('applies a single route override entry like a one-entry list', function () {
+    config()->set('route-throttler.throttlers', [
+        'shorthand' => [
+            'max_attempts' => 5,
+            'routes' => ['shorthand.show' => ['max_attempts' => 1]],
+        ],
+    ]);
+
+    Route::get('/shorthand', fn () => 'ok')
+        ->name('shorthand.show')
+        ->middleware('route-throttler:shorthand');
+
+    $this->get('/shorthand')->assertOk()->assertHeader('X-RateLimit-Limit', '1');
+    $this->get('/shorthand')->assertStatus(429);
+});

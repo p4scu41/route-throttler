@@ -230,13 +230,22 @@ it('rejects invalid static route override maps and nested routes keys', function
     'trailing dot single segment uri' => [['foo.' => [['max_attempts' => 1]]]],
     'invalid root method token punctuation' => [['M@_/' => [['max_attempts' => 1]]]],
     'empty override list' => [['users' => []]],
-    'associative override list' => [['users' => ['max_attempts' => 1]]],
+    'single override entry with unknown option' => [['users' => ['unknown' => true]]],
+    'single override entry with nested routes' => [['users' => ['routes' => null]]],
     'scalar override value' => [['users' => 'bad']],
     'list containing scalar' => [['users' => ['bad']]],
     'override nested routes null' => [['users' => [['routes' => null]]]],
     'override nested routes map' => [['users' => [['routes' => ['a' => [['max_attempts' => 1]]]]]]],
     'override unknown option' => [['users' => [['unknown' => true]]]],
 ]);
+
+it('normalizes a single route override entry to a one-entry list', function () {
+    $normalized = throttleValueGate()->validateEntry([
+        'routes' => ['users.show' => ['max_attempts' => '2']],
+    ], 'entry', allowRoutes: true);
+
+    expect($normalized['routes'])->toBe(['users.show' => [['max_attempts' => 2]]]);
+});
 
 it('validates static route override entries through the gate', function () {
     $normalized = throttleValueGate()->validateEntry([

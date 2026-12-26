@@ -139,7 +139,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Wildcard or pattern-based route keys are not supported in v1.
   - Validation is syntax-only: do not verify that a route or host is registered by the application; valid keys for other hosts or unregistered routes are accepted and ignored when they do not match a request.
   - Reject invalid static keys with `InvalidArgumentException`; boot-time execution of this rejection is wired in Feature 8 and request-time execution for `RoutesResolver` output is wired in Feature 22.
-  - A static route override value must be a non-empty list of arrays; invalid structures are rejected.
+  - A static route override value is one entry array or a non-empty list of arrays; a single entry is treated as a one-entry list. Invalid structures are rejected.
   - Route override entries do not accept their own `routes` key, even when its value is `null`.
   - `routes` in `defaults` is invalid even when its value is `null`; a `routes` value of `null` is accepted on a base entry.
 - **Testing Requirements:**
