@@ -253,6 +253,19 @@ $inspector->clear('login', 1, 'example.com', 'ip', '203.0.113.50');
 1. Run `php artisan config:cache` (then `config:clear` locally). Invalid static configuration throws `InvalidArgumentException` naming the path.
 2. Add a feature test: request the route `max_attempts` times, then assert the next one returns `429`.
 
+## Anti-patterns
+
+- Do not use closures in configuration; use a class name or container binding.
+- Do not reference the middleware class on a route, or expect a `RouteThrottler` facade; use the `route-throttler` alias.
+- Do not use dots, colons, commas, whitespace, or empty strings in throttler names.
+- Do not put `routes` in `defaults` or in an override entry, even as `null`.
+- Do not return a route-key map from a `RoutesResolver`; return a list of override entries.
+- Do not use wildcard hosts or pattern route keys; matching is exact.
+- Do not register resolver or response bindings only in a provider's `boot()`; use `register()`.
+- Do not install Sanctum unless a throttler uses `key = sanctum`.
+- Do not rely on host-scoped limits without restricting accepted hosts.
+- Do not expose `ThrottlerInspector::clear()` to untrusted users.
+
 ## Troubleshooting
 
 | Symptom | Check |
