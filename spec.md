@@ -297,6 +297,10 @@ For example:
 
 On `example.com`, `admin.users.index` uses the `example.com:admin.users.index` override. On any other host, the same route falls back to the domain-agnostic `admin.users.index` override.
 
+A static override value may also be a single entry, which is treated as a
+one-entry list and uses the same `<parent>.0` bucket index. A `RoutesResolver`
+must still return a list.
+
 When a route override matches, its list **replaces that base entry** for the request. Each override entry inherits any value it does not define from the matched base entry (including values inherited from `defaults`). All entries in a matched override list must pass. The matched route then uses a route-specific bucket instead of the base entry's shared bucket, as defined in section 8.3.
 
 An explicit `null` counts as a defined value at every inheritance level. In particular, `response => null` in a base entry or override entry clears an inherited custom response and selects the default exception.
@@ -977,7 +981,7 @@ Invalid configuration includes:
 - an unknown key inside `defaults`, a throttler entry, or an override entry;
 - `routes` in `defaults` or in a route override entry, even when its value is `null`;
 - a `routes` value that is neither `null`, an array, nor a class/binding implementing `RoutesResolver`;
-- a static route override value that is not a non-empty list of arrays;
+- a static route override value that is neither a non-empty entry array nor a non-empty list of arrays (a single entry is treated as a one-entry list);
 - an unknown built-in `key` value that cannot be resolved as a `KeyResolver`;
 - `key = sanctum` in static configuration when `Laravel\Sanctum\Sanctum` is not installed;
 - non-numeric, non-class values for `max_attempts` or `window_seconds`;

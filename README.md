@@ -138,7 +138,7 @@ A base entry's `routes` option can be a static array map or a `RoutesResolver` c
 
 ### Static Map Key Syntax & Precedence
 
-Static map keys are syntax-validated at boot (unregistered routes/hosts are allowed and ignored at runtime). Whitespace and empty components are rejected. Each value must be a non-empty list of entry arrays.
+Static map keys are syntax-validated at boot (unregistered routes/hosts are allowed and ignored at runtime). Whitespace and empty components are rejected. Each value is one entry array, or a non-empty list of entry arrays that must all pass (`['max_attempts' => 2]` is the same as `[['max_attempts' => 2]]`).
 
 1. **Key forms:** route name (`admin.users.index`), `METHOD_uri` (`POST_users`, `POST_users/{user}`, `GET_/`), URI only (`users`, `users/{user}`, `/`), or any of these prefixed with `host:` (`example.com:admin.users.index`, `[::1]:users`).
 2. **Grammar notes:**
