@@ -25,7 +25,7 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
 - **Blocking entry:** always means the first exceeded entry in effective order. `RequestThrottled`, `RateLimitContext`, and the blocked response headers `X-RateLimit-Limit`, `X-RateLimit-Remaining`, and `X-RateLimit-Reset` describe that entry only; `Retry-After` is the maximum of `1` and the `availableIn` values across all exceeded entries.
 - **Effective order:** base entries in declared order, with each matched override list replacing its base entry in place, and override entries in their list order. Ties in both blocking and success header selection use the first entry in effective order.
 - **Route override key validation:** syntax-only. Valid keys for unregistered routes or other hosts are accepted at boot and ignored when they do not match the request. Domain-qualified hosts are normalized to lowercase during validation, and keys that collide after normalization are invalid.
-- **Validation timing:** static configuration is validated during boot, including unused throttlers and static route overrides. `RoutesResolver` output is validated at request time in full before any entry is checked or any bucket is changed.
+- **Validation timing:** static configuration is validated during boot, including unused throttlers and static route overrides. for `RoutesResolver` output only the matched override is validated, at request time, before any entry is checked or any bucket is changed.
 - **Exceptions:** exceptions thrown by resolvers, `toResponse()`, or event listeners propagate unchanged. Only invalid resolver return values and invalid `RoutesResolver` route-key maps or override entries become `UnexpectedValueException` naming the resolver; invalid static configuration and invalid class contracts become `InvalidArgumentException` at boot.
 - **Resolver binding phase:** container bindings used by static configuration must be registered before package boot validation, normally in a service provider's `register()` method; package providers boot before application providers, so bindings created only in an application provider's `boot()` are unavailable and fail boot validation as unresolved.
 - **Exact patterns:** throttler names match `^[A-Za-z0-9_-]+$`; positive integer strings for `max_attempts` and `window_seconds` match `^[1-9][0-9]*$`; the exact string `unlimited` is normalized only for `max_attempts`.
@@ -550,15 +550,15 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Matching uses the same key precedence as static maps, and each matched entry is merged with its parent base entry using the same inheritance rules.
   - An empty map or a map with no matching key means no override applies and the base entry is used.
   - Resolve the configured route resolver class or binding from the container at most once per request and memoize its result for that request; `resolve()` runs at most once per request and must be deterministic for the duration of the request.
-  - Validate the complete resolver map, including every key and override entry, before matching or checking or changing any bucket.
-  - Invalid route keys, duplicate normalized keys, map shapes, or override entries fail at request time with `UnexpectedValueException` naming the resolver.
-  - `RoutesResolver` output must pass the same key syntax, shape, and validation gate as static overrides, including unknown keys, prohibition on `routes`, invalid option values, invalid `response`, and Sanctum availability for `key = sanctum`.
+  - Reject a flat list. Match first, then validate only the matched override, before checking or changing any bucket.
+  - A flat list, colliding request-host keys, or an invalid matched override fail at request time with `UnexpectedValueException` naming the resolver.
+  - `RoutesResolver` matched overrides must pass the same shape and validation gate as static overrides, including unknown keys, prohibition on `routes`, invalid option values, invalid `response`, and Sanctum availability for `key = sanctum`.
   - A `key = sanctum` returned by `RoutesResolver` is rejected at request time when Sanctum is unavailable, using the shared availability collaborator from Feature 8.
   - Exceptions thrown by the resolver propagate unchanged.
 - **Testing Requirements:**
   - Cover test cases 26–27, 83–84, and 94 (resolver exceptions) from `spec.md` section 17.
   - Verify matching route-key maps are used with static precedence, single-entry shorthand works, empty or unmatched maps fall back to the base entry, and results are memoized across base entries.
-  - Verify malformed resolver maps, invalid route keys, duplicate normalized keys, unknown keys, `routes` in override entries, invalid values, invalid response classes, and unavailable Sanctum fail at request time with `UnexpectedValueException` naming the resolver.
+  - Verify malformed resolver maps, colliding request-host keys, ignored unmatched items, and in the matched override unknown keys, `routes` in override entries, invalid values, invalid response classes, and unavailable Sanctum fail at request time with `UnexpectedValueException` naming the resolver.
   - Verify resolver exceptions propagate unchanged.
 - **Acceptance criteria:**
   - `routes` supports a static route-key map and a `RoutesResolver` returning the same route-key map, and accepts `null` on a base entry.
@@ -597,13 +597,13 @@ Features are grouped into sequential pull requests. Each PR is a self-contained 
   - Verify the request-time checks in `spec.md` section 13.3 are enforced using the components already delivered: verify the middleware name as present/defined/matching `^[A-Za-z0-9_-]+$` (Feature 6); reject extra parameters (Feature 6); skip already-processed throttler names (Feature 29); resolve and merge route overrides and `RoutesResolver` results including domain-qualified keys (Features 19–22); resolve non-empty `sanctum` identifiers through fallback (Feature 15).
   - Every `RoutesResolver` override entry passes through the validation gate including unknown keys, prohibition on `routes`, invalid `key`, `max_attempts`, `window_seconds`, `response` values, and Sanctum availability for `key = sanctum` (Feature 22 and Features 4–5).
   - Resolver return validation: `KeyResolver::resolve()` non-empty string; `MaxAttemptsResolver::resolve()` integer `>= 1` or `MaxAttempts::Unlimited`; `WindowSecondsResolver::resolve()` integer `>= 1`; `RoutesResolver::resolve()` route-keyed map with documented keys and one entry or non-empty list per key, with an empty or unmatched map meaning no override.
-  - Invalid resolver results and invalid route keys, maps, or override entries returned by `RoutesResolver` throw `UnexpectedValueException` naming the resolver; invalid middleware parameters throw `InvalidArgumentException` before the route handler runs.
+  - Invalid resolver results and flat lists or invalid matched overrides returned by `RoutesResolver` throw `UnexpectedValueException` naming the resolver; invalid middleware parameters throw `InvalidArgumentException` before the route handler runs.
   - Exceptions thrown by resolvers, custom responses, or event listeners are not caught or wrapped.
   - Complete dynamic override validation occurs before any entry is checked or any bucket is changed.
 - **Testing Requirements:**
   - Cover test cases 2–4, 40, 83–84, 94, 96 (middleware-name rejection), and 110 (middleware parameter failure) from `spec.md` section 17.
   - Verify invalid middleware parameters fail with `InvalidArgumentException` before the handler runs.
-  - Verify `RoutesResolver` output with invalid route keys, duplicate normalized keys, invalid map or override shapes, unknown keys, a `routes` key, invalid values, invalid response classes, or unavailable Sanctum fails at request time with `UnexpectedValueException` naming the resolver before buckets change.
+  - Verify `RoutesResolver` output with a flat list, colliding request-host keys, or a matched override with invalid shapes, unknown keys, a `routes` key, invalid values, invalid response classes, or unavailable Sanctum fails at request time with `UnexpectedValueException` naming the resolver before buckets change.
   - Verify empty or unmatched resolver maps and valid single-entry shorthand, plus invalid max/window/key return values, follow the documented validation rules, and thrown exceptions propagate unchanged.
 - **Acceptance criteria:**
   - All request-time validation checks in `spec.md` section 13.3 hold across the integrated middleware flow.

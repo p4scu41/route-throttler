@@ -161,12 +161,20 @@ final class RouteOverrideResolver
             return [];
         }
 
+        // A list would otherwise read as routes named "0", "1" and silently apply no override.
+        if (array_is_list($rawRoutes)) {
+            throw new UnexpectedValueException("RoutesResolver [{$resolverName}] must return a route-keyed map, not a list of override entries.");
+        }
+
+        // Only the matched override is validated, so the cost does not grow with the map.
+        $matchedRoutes = $this->matchedResolverRoute($rawRoutes, $resolverName, $request);
+
         $basePath = "route-throttler.throttlers.{$entry->throttler}.entry-{$entry->position}.routes";
 
         try {
             $normalizedRoutes = [];
 
-            foreach ($this->matcher->normalizeRouteEntries($rawRoutes, $basePath) as $routeEntry) {
+            foreach ($this->matcher->normalizeRouteEntries($matchedRoutes, $basePath) as $routeEntry) {
                 $routePath = $routeEntry['path'];
                 $overrideList = $routeEntry['value'];
                 $this->matcher->validateOverrideList($overrideList, $routePath);
@@ -207,5 +215,41 @@ final class RouteOverrideResolver
         }
 
         return $normalizedRoutes;
+    }
+
+    /**
+     * The one map item that applies to the request, or an empty array.
+     *
+     * @param  array<mixed>  $routes
+     * @return array<mixed>
+     */
+    private function matchedResolverRoute(array $routes, string $resolverName, Request $request): array
+    {
+        $prefix = RequestHost::fromRequest($request).':';
+
+        // Hosts are case-insensitive: lowercase the prefix of this host's keys.
+        foreach ($routes as $key => $value) {
+            $key = (string) $key;
+
+            if (strncasecmp($key, $prefix, strlen($prefix)) !== 0 || str_starts_with($key, $prefix)) {
+                continue;
+            }
+
+            $normalizedKey = $prefix.substr($key, strlen($prefix));
+
+            if (array_key_exists($normalizedKey, $routes)) {
+                throw new UnexpectedValueException("RoutesResolver [{$resolverName}] returned duplicate route override key [{$normalizedKey}] after host normalization.");
+            }
+
+            $routes[$normalizedKey] = $value;
+        }
+
+        foreach ($this->matcher->requestCandidateKeys($request) as $candidate) {
+            if (array_key_exists($candidate, $routes)) {
+                return [$candidate => $routes[$candidate]];
+            }
+        }
+
+        return [];
     }
 }

@@ -244,7 +244,7 @@ A `routes` map can be keyed by:
 - **route URI only** — for example `users`;
 - **domain-qualified key** — any of the above prefixed with the normalized request host and a colon, for example `example.com:admin.users.index` or `example.com:POST_users`.
 
-Static and dynamic route override keys must use one of these forms and contain a non-empty route name or URI component. Domain-qualified keys must contain a syntactically valid host, with IPv6 hosts in bracketed form. Invalid static keys fail boot validation with `InvalidArgumentException`. A `RoutesResolver` returns the same route-keyed map at request time; its keys, map shapes, and override entries are validated through the same rules and validation gate at request time, and invalid keys, shapes, options, or values throw `UnexpectedValueException` naming the resolver. Validation is syntax-only: valid keys for other hosts and keys that do not match a registered route are accepted and ignored when they do not match a request.
+Static and dynamic route override keys must use one of these forms and contain a non-empty route name or URI component. Domain-qualified keys must contain a syntactically valid host, with IPv6 hosts in bracketed form. Invalid static keys fail boot validation with `InvalidArgumentException`. A `RoutesResolver` returns the same route-keyed map at request time; at request time only the override that matches the request is validated; other keys and values are ignored, and a flat list is rejected. An invalid matched override throws `UnexpectedValueException` naming the resolver. Validation is syntax-only: valid keys for other hosts and keys that do not match a registered route are accepted and ignored when they do not match a request.
 
 The key grammar is strict: route names may contain only ASCII letters, digits, underscores, hyphens, and dots; URIs may contain route path segments and Laravel parameter placeholders such as `{user}`; methods must be uppercase HTTP method tokens (enforced unambiguously on root method-qualified keys such as `GET_/`, since non-root URI segments may contain lowercase letters and underscores such as `admin_panel/users`); whitespace and empty components are invalid. The root route URI `/` and method-qualified root routes are valid route components; the root method prefix uses uppercase ASCII letters, digits, and hyphens, so `GET_/`, `MKCOL_/`, and `M-SEARCH_/` are accepted while lowercase methods and punctuation are rejected. Single-segment URI components without `/` or `{` use the stricter literal form: ASCII letters, digits, `.`, `_`, `~`, and `-`, with dots allowed only between non-empty runs and no `@`; therefore `@me`, `.well-known`, `foo..bar`, and `foo.` are rejected. URIs containing `/` or `{` use the broader segment form: segments may contain ASCII letters, digits, `.`, `_`, `~`, `@`, and `-`, and may embed Laravel parameter placeholders such as `{user}` and `{user?}`, for example `.well-known/openid-configuration`, `users/{user}.json`, `files/{name}.{ext}`, `post-{id}`, and `@{username}`. In a domain-qualified key, the first colon separates the host from the route component; IPv6 literals must be bracketed. Domain-qualified hosts are normalized to lowercase during validation, including bracketed IPv6 literals; two keys that normalize to the same key are invalid because they identify the same override. These syntax checks do not verify that a route or host is registered by the application.
 
@@ -303,7 +303,7 @@ When a route override matches, its list **replaces that base entry** for the req
 
 An explicit `null` counts as a defined value at every inheritance level. In particular, `response => null` in a base entry or override entry clears an inherited custom response and selects the default exception.
 
-If a base definition's `routes` value is a class/container binding implementing `RoutesResolver`, the resolver returns a route-keyed map for the current request using the same key forms, matching precedence, and override value shapes as a static map. The complete map is validated at request time before matching or changing any bucket. Returning an empty map or a map with no matching key means the base definition applies.
+If a base definition's `routes` value is a class/container binding implementing `RoutesResolver`, the resolver returns a route-keyed map for the current request using the same key forms, matching precedence, and override value shapes as a static map. At request time only the override that matches the request is validated; other keys and values are ignored, and a flat list is rejected. Returning an empty map or a map with no matching key means the base definition applies.
 
 ### 6.4 Accepted configuration values
 
@@ -481,7 +481,7 @@ For each request passing through the middleware:
 2. Load the named throttler definition and merge every base entry with `defaults`.
 3. For each base entry, validate its `routes` form through the validation gate described in section 13, then resolve its effective limit set:
    - if `routes` is an array, find the most specific matching route key using the precedence in section 6.3, including domain-qualified keys;
-   - if `routes` is a `RoutesResolver`, resolve its route-keyed map, validate the complete map including every key and override entry before checking or changing any bucket, and find the most specific matching route key using the same precedence;
+   - if `routes` is a `RoutesResolver`, resolve its route-keyed map, find the most specific matching route key using the same precedence, and validate that override only, before checking or changing any bucket;
    - if a matching override list is found, use it instead of the base entry;
    - otherwise use the base entry.
 4. Merge each override entry with its parent base entry, excluding `routes`.
@@ -501,7 +501,7 @@ Base entries do not include route identity, so they are shared across routes on 
    - select the first exceeded entry in effective order as the blocking entry;
    - calculate `$retryAfter` as the maximum of `1` and the `availableIn` values across all exceeded entries;
    - build a `RateLimitContext` and a `RequestContext` for the selected entry; the rate-limit context describes that blocking entry only;
-   - validate the complete dynamic override result before any entry is checked or any bucket is changed;
+   - validate every matched dynamic override before any entry is checked or any bucket is changed;
    - dispatch `P4scu41\RouteThrottler\Events\RequestThrottled` exactly once;
    - if the selected entry has a custom `RateLimitResponse`, render it and merge the headers from section 10.2 into that response, then return it;
    - otherwise, merge the headers from section 10.2 into the `ThrottleRequestsException` and throw it.
@@ -765,7 +765,7 @@ final class DatabaseRoutesResolver implements RoutesResolver
 'routes' => \App\RouteThrottling\DatabaseRoutesResolver::class,
 ```
 
-A routes resolver returns the same route-key map that a static `routes` option accepts; it does not return a flat list of override entries. Its keys use the same forms and matching precedence as static maps, and the most specific matching key replaces the parent base entry. The complete map is validated at request time before matching or any bucket change. Each matched entry is merged with the parent base entry using the same inheritance rules as static overrides.
+A routes resolver returns the same route-key map that a static `routes` option accepts; it does not return a flat list of override entries. Its keys use the same forms and matching precedence as static maps, and the most specific matching key replaces the parent base entry. At request time only the override that matches the request is validated; other keys and values are ignored, and a flat list is rejected. Each matched entry is merged with the parent base entry using the same inheritance rules as static overrides.
 
 ### 11.5 Custom blocked responses
 
@@ -965,7 +965,7 @@ The package validates all static package configuration during `RouteThrottlerSer
 
 - Validation covers `defaults`, every named throttler, every base entry, and every static route override, including definitions that no current route references.
 - Every configured throttler name must match `^[A-Za-z0-9_-]+$`, including names that no route currently references.
-- Dynamic `RoutesResolver` results cannot be validated at boot. They are validated at request time as route-key maps using the same key syntax, shape, and entry gate rules described in section 13.3.
+- Dynamic `RoutesResolver` results cannot be validated at boot. At request time only the override that matches the request is validated; other keys and values are ignored, and a flat list is rejected, as described in section 13.3.
 - Invalid configuration throws `InvalidArgumentException` during boot, causing the application to fail fast. This also makes `php artisan config:cache` fail when the configuration is invalid.
 - Boot validation must not depend on the current request. It must not call `resolve()` on a resolver or `toResponse()` on a response class.
 - Class-string values are contract-checked with reflection and are never instantiated at boot. Abstract classes and other non-instantiable classes are invalid. Container binding keys are resolved at boot to verify the bound object implements the required contract; the resolved object's request-time methods are not called. Constructor dependencies of class-string resolvers are resolved at request time, so a class with an unresolvable constructor can still fail on first use. Detection order is: an explicit container binding for the string wins and is resolved at boot; otherwise an existing class name is reflected; otherwise the value is invalid. This keeps a class-name binding checked against the bound object rather than the class declaration.
@@ -1005,14 +1005,14 @@ The following checks happen while handling a request:
 - route overrides and custom `RoutesResolver` results are validated and matched using the same route-key map rules and precedence, including domain-qualified keys;
 - invalid middleware throttler names fail with `InvalidArgumentException` before the route handler runs;
 - a `sanctum` key resolves a non-empty identifier through its fallback chain;
-- every `RoutesResolver` map key and override entry passes through the same key syntax, shape, and entry validation gate as a static route override, including duplicate normalized keys, unknown keys, the prohibition on `routes`, invalid `key`, `max_attempts`, `window_seconds`, and `response` values, and Sanctum availability for `key = sanctum`;
+- a `RoutesResolver` flat list is rejected; every entry of the matched override passes through the same key syntax, shape, and entry validation gate as a static route override, including unknown keys, the prohibition on `routes`, invalid `key`, `max_attempts`, `window_seconds`, and `response` values, and Sanctum availability for `key = sanctum`;
 - resolver return values are validated:
   - `KeyResolver::resolve()` must return a non-empty string;
   - `MaxAttemptsResolver::resolve()` must return an integer `>= 1` or `MaxAttempts::Unlimited`;
   - `WindowSecondsResolver::resolve()` must return an integer `>= 1`;
   - `RoutesResolver::resolve()` must return a route-keyed map using the documented key forms and one entry or non-empty list of entries per key; an empty map or a map with no matching key means no override applies.
 
-Invalid resolver results throw `UnexpectedValueException` naming the resolver. An invalid route key, map shape, or override entry returned by `RoutesResolver` is an invalid resolver result and also throws `UnexpectedValueException` naming the resolver.
+Invalid resolver results throw `UnexpectedValueException` naming the resolver. A flat list, colliding request-host keys, or an invalid matched override returned by `RoutesResolver` is an invalid resolver result and also throws `UnexpectedValueException` naming the resolver.
 
 Exceptions thrown by a resolver, a custom response's `toResponse()`, or an event listener are not caught or wrapped; they propagate to Laravel's exception handler.
 
@@ -1273,7 +1273,7 @@ Feature tests must cover at least:
 80. Multiple override entries use stable base-plus-sub-index buckets; changing one override list does not renumber another base entry's bucket.
 81. The selected blocking entry supplies the custom response when multiple entries are exceeded, even if another exceeded entry has a different response.
 82. An explicit `response => null` on a route override clears an inherited custom response and uses the default exception.
-83. `RoutesResolver` output with an invalid route key, a duplicate normalized key, an invalid map or override shape, an unknown option, a `routes` key, an invalid value, or an invalid response class throws `UnexpectedValueException` at request time rather than boot.
+83. `RoutesResolver` output that is a flat list, has colliding request-host keys, or whose matched override has an invalid shape, an unknown option, a `routes` key, an invalid value, or an invalid response class throws `UnexpectedValueException` at request time rather than boot.
 84. `RoutesResolver` output using `key = sanctum` fails at request time when Sanctum is unavailable.
 85. An application-defined placement after `Authorize` is preserved and supports authorization-dependent resolvers.
 86. Ties across base and override entries follow the in-place effective order.

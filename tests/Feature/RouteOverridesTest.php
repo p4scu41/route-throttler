@@ -915,6 +915,8 @@ it('falls back to the base entry when a RoutesResolver returns an empty map or n
 })->with([
     'empty map' => [[]],
     'no matching key' => [['other-route' => [['max_attempts' => 1]]]],
+    'invalid entry under an unmatched key' => [['other-route' => [['unknown' => true]]]],
+    'invalid unmatched route key' => [['bad key' => [['max_attempts' => 1]]]],
 ]);
 
 it('memoizes one RoutesResolver across multiple base entries in a request', function () {
@@ -1121,7 +1123,7 @@ it('rejects malformed RoutesResolver output shapes with UnexpectedValueException
             $ip,
         )))->toBe(0);
 })->with([
-    'invalid route key' => [['bad key' => [['max_attempts' => 1]]]],
+    'flat list of entries' => [[['max_attempts' => 1]]],
     'duplicate normalized host key' => [['Example.test:user' => [['max_attempts' => 1]], 'example.test:user' => [['max_attempts' => 2]]]],
     'empty override list' => [['resolver-malformed' => []]],
     'scalar override value' => [['resolver-malformed' => 'bad']],
@@ -1177,7 +1179,6 @@ it('rejects invalid RoutesResolver override entries before changing buckets', fu
     'invalid response class' => [['resolver-invalid' => [['response' => 'Missing\\Response']]]],
     'wrong response contract' => [['resolver-invalid' => [['response' => NotAKeyResolver::class]]]],
     'second entry invalid' => [['resolver-invalid' => [['max_attempts' => 1], ['unknown' => true]]]],
-    'unmatched key invalid' => [['unrelated.route' => [['unknown' => true]]]],
 ]);
 
 it('rejects a dynamic sanctum key from RoutesResolver when Sanctum is unavailable', function () {
@@ -1280,9 +1281,9 @@ it('clears inherited custom responses from RoutesResolver override entries with 
     expect(TracksCallsRateLimitResponse::$calls)->toBe(0);
 });
 
-it('validates every dynamic override before checking or incrementing any base bucket', function () {
+it('validates the matched dynamic override before checking or incrementing any base bucket', function () {
     ConfigurableRoutesResolver::$entries = [
-        'unmatched.route' => [
+        'prevalidate-dynamic' => [
             ['unknown' => true],
         ],
     ];

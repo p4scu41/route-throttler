@@ -138,7 +138,7 @@ A base entry's `routes` option can be a static array map or a `RoutesResolver` c
 
 ### Map Key Syntax & Precedence
 
-Map keys are syntax-validated at boot for static configuration and at request time for `RoutesResolver` output (unregistered routes/hosts are allowed and ignored at runtime). Whitespace and empty components are rejected. Each value is one entry array, or a non-empty list of entry arrays that must all pass (`['max_attempts' => 2]` is the same as `[['max_attempts' => 2]]`).
+Static map keys are syntax-validated at boot (unregistered routes/hosts are allowed and ignored at runtime). Whitespace and empty components are rejected. Each value is one entry array, or a non-empty list of entry arrays that must all pass (`['max_attempts' => 2]` is the same as `[['max_attempts' => 2]]`).
 
 1. **Key forms:** route name (`admin.users.index`), `METHOD_uri` (`POST_users`, `POST_users/{user}`, `GET_/`), URI only (`users`, `users/{user}`, `/`), or any of these prefixed with `host:` (`example.com:admin.users.index`, `[::1]:users`).
 2. **Grammar notes:**
@@ -146,7 +146,7 @@ Map keys are syntax-validated at boot for static configuration and at request ti
    - URIs omit the leading slash (except `/`) and include group prefixes (`parent/test2`, not `test2`).
    - Root keys match `^(?:[A-Z][A-Z0-9-]*_)?/$` (e.g. `GET_/`, `MKCOL_/`, `M-SEARCH_/`). Uppercase method enforcement applies unambiguously to root keys because non-root URI segments may contain lowercase letters and `_` (e.g. `admin_panel/users`).
    - Single-segment URIs without `/` or `{` allow only dot-separated runs of `[A-Za-z0-9_~-]` and reject `@me`, `.well-known`, `foo..bar`, `foo.`. URIs containing `/` or `{` allow `[A-Za-z0-9._~@-]` and placeholders like `{user}` / `{user?}` (e.g. `.well-known/openid-configuration`, `users/{user}.json`, `post-{id}`, `@{username}`).
-   - Hosts are exact DNS hostnames (max 253 chars, no wildcards, no trailing dot) or bracketed IPv6 literals, normalized to lowercase. Keys colliding after normalization are rejected (`InvalidArgumentException` for static maps; `UnexpectedValueException` naming the resolver for dynamic output).
+   - Hosts are exact DNS hostnames (max 253 chars, no wildcards, no trailing dot) or bracketed IPv6 literals, normalized to lowercase. Keys colliding after normalization are rejected (`InvalidArgumentException` for static maps; for dynamic output, only the request host's keys are checked, with `UnexpectedValueException`).
 
 Matching checks candidate keys in this order and uses the first match:
 
@@ -167,7 +167,7 @@ Bucket keys are `route-throttler:{sha1(encode($components))}` using JSON encodin
 
 ### Dynamic Overrides (`RoutesResolver`)
 
-Assign a `RoutesResolver` class-string/binding to a base entry's `routes` key. `resolve(Request $request): array` returns the same route-keyed map as a static `routes` map, using the same key forms, matching precedence, single-entry shorthand, inheritance, and entry validation. Returning `[]` or a map with no key matching the current request keeps the base entry. The full map is validated before matching or checking any bucket; invalid keys, duplicate normalized keys, invalid shapes, unknown options, nested `routes`, invalid values/classes, or unavailable `sanctum` throw `UnexpectedValueException` naming the resolver.
+Assign a `RoutesResolver` class-string/binding to a base entry's `routes` key. `resolve(Request $request): array` returns the same route-keyed map as a static `routes` map, using the same key forms, matching precedence, single-entry shorthand, inheritance, and entry validation. Returning `[]` or a map with no key matching the current request keeps the base entry. Only the override that matches the request is validated, before any bucket is checked, so large maps stay cheap; other keys and values are ignored. A flat list, keys for the request host that collide after lowercasing, or a matched override with invalid shapes, unknown options, nested `routes`, invalid values/classes, or unavailable `sanctum` throw `UnexpectedValueException` naming the resolver.
 
 ```php
 use Illuminate\Http\Request;
