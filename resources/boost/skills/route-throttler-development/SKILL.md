@@ -136,6 +136,7 @@ A matching override **replaces** its base entry on that route, inherits omitted 
 - The first match wins: `host:name`, `host:METHOD_uri`, `host:uri`, `name`, `METHOD_uri`, `uri`.
 - `HEAD` tries `HEAD_` keys, then `GET_` keys.
 - `'response' => null` clears an inherited response. `routes` is not allowed in `defaults` or in an override.
+- A `RoutesResolver` returns the same route-keyed map at request time; `[]` or no matching key uses the base entry.
 
 ## 6. Extend
 
@@ -144,7 +145,7 @@ Configure a class name or container binding. Closures are not accepted. The cont
 - `P4scu41\RouteThrottler\Contracts\KeyResolver`: non-empty string.
 - `P4scu41\RouteThrottler\Contracts\MaxAttemptsResolver`: integer `>= 1` or `MaxAttempts::Unlimited`.
 - `P4scu41\RouteThrottler\Contracts\WindowSecondsResolver`: integer `>= 1`.
-- `P4scu41\RouteThrottler\Contracts\RoutesResolver`: a list of override entries (not a route map); `[]` keeps the base entry.
+- `P4scu41\RouteThrottler\Contracts\RoutesResolver`: the same route-keyed override map as a static `routes` map, including single-entry shorthand; `[]` keeps the base entry.
 - `P4scu41\RouteThrottler\Contracts\RateLimitResponse`: the blocked response.
 
 ```php
@@ -186,7 +187,9 @@ final class ExportRoutesResolver implements RoutesResolver
 {
     public function resolve(Request $request): array
     {
-        return $request->is('exports/*') ? [['max_attempts' => 2]] : [];
+        return $request->is('exports/*')
+            ? ['exports/report' => ['max_attempts' => 2]]
+            : [];
     }
 }
 
@@ -248,7 +251,7 @@ $inspector->clear('login', 1, 'example.com', 'ip', '203.0.113.50');
 - Strategy: `ip`, `user`, `sanctum`, or `custom:<configured class or binding>`.
 - Overrides also need `routeIdentity:`, the route name, or `METHOD|uri` for unnamed routes.
 - Pass `$request` to `inspect()` when the entry uses a request-dependent `MaxAttemptsResolver` or `RoutesResolver`, or when a named route is overridden by a URI or method+URI key. Otherwise `remaining` is `null` for request-dependent and unlimited limits.
-- `$request` must be the throttled client's request on the matched route: its user and route select the limit, not `$host` or `routeIdentity:`. A hand-built request has no route, so static overrides give `null`.
+- `$request` must be the throttled client's request on the matched route: its user and route select the limit, not `$host` or `routeIdentity:`. A hand-built request has no route, so route overrides give `null`.
 - A route name also gives `null` when the map has `host:` keys for that host but no `host:name` key.
 - A wrong argument reads an empty bucket instead of failing.
 
@@ -263,7 +266,7 @@ $inspector->clear('login', 1, 'example.com', 'ip', '203.0.113.50');
 - Do not reference the middleware class on a route, or expect a `RouteThrottler` facade; use the `route-throttler` alias.
 - Do not use dots, colons, commas, whitespace, or empty strings in throttler names.
 - Do not put `routes` in `defaults` or in an override entry, even as `null`.
-- Do not return a route-key map from a `RoutesResolver`; return a list of override entries.
+- Do not return a flat list of override entries from a `RoutesResolver`; return the same route-keyed map as a static `routes` map.
 - Do not use wildcard hosts or pattern route keys; matching is exact.
 - Do not register resolver or response bindings only in a provider's `boot()`; use `register()`.
 - Do not install Sanctum unless a throttler uses `key = sanctum`.

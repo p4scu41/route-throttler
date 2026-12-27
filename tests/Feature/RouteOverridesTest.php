@@ -742,11 +742,16 @@ it('keeps base-plus-sub-index bucket indices stable across base entries and over
         ->and($limiter->attempts(BucketKey::base('stable-index', 2, 'example.test', 'ip', $ip)))->toBe(1);
 });
 
-it('uses RoutesResolver override entries and memoizes the resolver result per request', function () {
+it('uses a matching route-key map from a RoutesResolver and memoizes the resolver result per request', function () {
     $this->freezeTime();
 
     ConfigurableRoutesResolver::$entries = [
-        ['max_attempts' => 1],
+        'resolver-route' => [
+            ['max_attempts' => 1],
+        ],
+        'other-route' => [
+            ['max_attempts' => 10],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -784,8 +789,98 @@ it('uses RoutesResolver override entries and memoizes the resolver result per re
         ->and($limiter->attempts(BucketKey::base('resolver-route', 1, 'example.test', 'ip', $ip)))->toBe(0);
 });
 
-it('falls back to the base entry when RoutesResolver returns an empty list', function () {
-    ConfigurableRoutesResolver::$entries = [];
+it('accepts a single override entry per key and domain-qualified precedence from a RoutesResolver', function () {
+    $this->freezeTime();
+
+    ConfigurableRoutesResolver::$entries = [
+        'example.test:resolver-map' => ['max_attempts' => 1],
+        'resolver-map' => ['max_attempts' => 2],
+    ];
+
+    setRouteOverrideConfig([
+        'resolver-map' => [
+            'max_attempts' => 10,
+            'routes' => ConfigurableRoutesResolver::class,
+        ],
+    ]);
+
+    Route::get('/resolver-map', fn () => 'ok')
+        ->middleware('route-throttler:resolver-map');
+
+    $ip = '203.0.113.39';
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+
+    $this->get('http://example.test/resolver-map')
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Limit', '1');
+    $this->get('http://example.test/resolver-map')->assertStatus(429);
+
+    $this->get('http://other.test/resolver-map')
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Limit', '2');
+    $this->get('http://other.test/resolver-map')
+        ->assertOk()
+        ->assertHeader('X-RateLimit-Remaining', '0');
+    $this->get('http://other.test/resolver-map')->assertStatus(429);
+});
+
+it('matches HEAD_method and METHOD_uri precedence from a RoutesResolver', function () {
+    $this->freezeTime();
+
+    ConfigurableRoutesResolver::$entries = [
+        'HEAD_resolver-head' => ['max_attempts' => 1],
+        'GET_resolver-head' => ['max_attempts' => 5],
+        'GET_resolver-method' => ['max_attempts' => 1],
+        'resolver-method' => ['max_attempts' => 5],
+    ];
+
+    setRouteOverrideConfig([
+        'resolver-head' => [
+            'max_attempts' => 10,
+            'routes' => ConfigurableRoutesResolver::class,
+        ],
+        'resolver-method' => [
+            'max_attempts' => 10,
+            'routes' => ConfigurableRoutesResolver::class,
+        ],
+    ]);
+
+    Route::get('/resolver-head', fn () => 'ok')->middleware('route-throttler:resolver-head');
+    Route::get('/resolver-method', fn () => 'ok')->middleware('route-throttler:resolver-method');
+
+    $ip = '203.0.113.40';
+    $this->withServerVariables(['REMOTE_ADDR' => $ip]);
+
+    $headUrl = 'http://example.test/resolver-head';
+    $this->head($headUrl)->assertOk();
+    $this->head($headUrl)->assertStatus(429);
+
+    $methodUrl = 'http://example.test/resolver-method';
+    $this->get($methodUrl)->assertOk();
+    $this->get($methodUrl)->assertStatus(429);
+
+    $limiter = app(RateLimiterInstance::class);
+
+    expect($limiter->attempts(routeOverrideBucketKey(
+        'resolver-head',
+        '1.0',
+        'example.test',
+        'GET|resolver-head',
+        'ip',
+        $ip,
+    )))->toBe(1)
+        ->and($limiter->attempts(routeOverrideBucketKey(
+            'resolver-method',
+            '1.0',
+            'example.test',
+            'GET|resolver-method',
+            'ip',
+            $ip,
+        )))->toBe(1);
+});
+
+it('falls back to the base entry when a RoutesResolver returns an empty map or no key matches', function (array $entries) {
+    ConfigurableRoutesResolver::$entries = $entries;
 
     setRouteOverrideConfig([
         'resolver-empty' => [
@@ -817,11 +912,18 @@ it('falls back to the base entry when RoutesResolver returns an empty list', fun
             'ip',
             $ip,
         )))->toBe(0);
-});
+})->with([
+    'empty map' => [[]],
+    'no matching key' => [['other-route' => [['max_attempts' => 1]]]],
+    'invalid entry under an unmatched key' => [['other-route' => [['unknown' => true]]]],
+    'invalid unmatched route key' => [['bad key' => [['max_attempts' => 1]]]],
+]);
 
 it('memoizes one RoutesResolver across multiple base entries in a request', function () {
     ConfigurableRoutesResolver::$entries = [
-        ['max_attempts' => 2],
+        'resolver-shared' => [
+            ['max_attempts' => 2],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -914,7 +1016,9 @@ it('validates and reuses container-bound resolver values returned by RoutesResol
     $this->app->bind('dynamic.key', TracksCallsKeyResolver::class);
 
     ConfigurableRoutesResolver::$entries = [
-        ['key' => 'dynamic.key', 'max_attempts' => 1],
+        'resolver-bound-values' => [
+            ['key' => 'dynamic.key', 'max_attempts' => 1],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -950,7 +1054,9 @@ it('rejects container-bound resolver values with the wrong contract returned by 
     $this->app->bind('dynamic.wrong-key', NotAKeyResolver::class);
 
     ConfigurableRoutesResolver::$entries = [
-        ['key' => 'dynamic.wrong-key', 'max_attempts' => 1],
+        'resolver-wrong-binding' => [
+            ['key' => 'dynamic.wrong-key', 'max_attempts' => 1],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -1017,9 +1123,12 @@ it('rejects malformed RoutesResolver output shapes with UnexpectedValueException
             $ip,
         )))->toBe(0);
 })->with([
-    'associative route map' => [['users' => [['max_attempts' => 1]]]],
-    'list with scalar' => [['bad']],
-    'list with null' => [[null]],
+    'flat list of entries' => [[['max_attempts' => 1]]],
+    'duplicate normalized host key' => [['Example.test:user' => [['max_attempts' => 1]], 'example.test:user' => [['max_attempts' => 2]]]],
+    'empty override list' => [['resolver-malformed' => []]],
+    'scalar override value' => [['resolver-malformed' => 'bad']],
+    'list with scalar entry' => [['resolver-malformed' => ['bad']]],
+    'list with null entry' => [['resolver-malformed' => [null]]],
 ]);
 
 it('rejects invalid RoutesResolver override entries before changing buckets', function (array $entries) {
@@ -1060,21 +1169,23 @@ it('rejects invalid RoutesResolver override entries before changing buckets', fu
             $ip,
         )))->toBe(0);
 })->with([
-    'unknown option' => [[['unknown' => true]]],
-    'routes key' => [[['routes' => null]]],
-    'invalid max attempts' => [[['max_attempts' => 0]]],
-    'invalid window seconds' => [[['window_seconds' => 0]]],
-    'empty key option' => [[['key' => '']]],
-    'unlimited key option' => [[['key' => 'unlimited']]],
-    'unknown key strategy' => [[['key' => 'missing-key']]],
-    'invalid response class' => [[['response' => 'Missing\\Response']]],
-    'wrong response contract' => [[['response' => NotAKeyResolver::class]]],
-    'second entry invalid' => [[['max_attempts' => 1], ['unknown' => true]]],
+    'unknown option' => [['resolver-invalid' => [['unknown' => true]]]],
+    'routes key' => [['resolver-invalid' => [['routes' => null]]]],
+    'invalid max attempts' => [['resolver-invalid' => [['max_attempts' => 0]]]],
+    'invalid window seconds' => [['resolver-invalid' => [['window_seconds' => 0]]]],
+    'empty key option' => [['resolver-invalid' => [['key' => '']]]],
+    'unlimited key option' => [['resolver-invalid' => [['key' => 'unlimited']]]],
+    'unknown key strategy' => [['resolver-invalid' => [['key' => 'missing-key']]]],
+    'invalid response class' => [['resolver-invalid' => [['response' => 'Missing\\Response']]]],
+    'wrong response contract' => [['resolver-invalid' => [['response' => NotAKeyResolver::class]]]],
+    'second entry invalid' => [['resolver-invalid' => [['max_attempts' => 1], ['unknown' => true]]]],
 ]);
 
 it('rejects a dynamic sanctum key from RoutesResolver when Sanctum is unavailable', function () {
     ConfigurableRoutesResolver::$entries = [
-        ['key' => 'sanctum', 'max_attempts' => 1],
+        'resolver-sanctum' => [
+            ['key' => 'sanctum', 'max_attempts' => 1],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -1108,7 +1219,9 @@ it('rejects a dynamic sanctum key from RoutesResolver when Sanctum is unavailabl
 
 it('accepts a dynamic sanctum key from RoutesResolver when Sanctum is available', function () {
     ConfigurableRoutesResolver::$entries = [
-        ['key' => 'sanctum', 'max_attempts' => 1],
+        'resolver-sanctum' => [
+            ['key' => 'sanctum', 'max_attempts' => 1],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -1143,7 +1256,9 @@ it('accepts a dynamic sanctum key from RoutesResolver when Sanctum is available'
 
 it('clears inherited custom responses from RoutesResolver override entries with explicit null', function () {
     ConfigurableRoutesResolver::$entries = [
-        ['max_attempts' => 1, 'response' => null],
+        'resolver-clear' => [
+            ['max_attempts' => 1, 'response' => null],
+        ],
     ];
 
     setRouteOverrideConfig([
@@ -1166,9 +1281,11 @@ it('clears inherited custom responses from RoutesResolver override entries with 
     expect(TracksCallsRateLimitResponse::$calls)->toBe(0);
 });
 
-it('validates every dynamic override before checking or incrementing any base bucket', function () {
+it('validates the matched dynamic override before checking or incrementing any base bucket', function () {
     ConfigurableRoutesResolver::$entries = [
-        ['unknown' => true],
+        'prevalidate-dynamic' => [
+            ['unknown' => true],
+        ],
     ];
 
     setRouteOverrideConfig([

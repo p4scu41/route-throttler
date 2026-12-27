@@ -13,7 +13,7 @@ final class ThrowingRoutesResolver implements RoutesResolver
     public static ?RuntimeException $failure = null;
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array<string, list<array<string, mixed>>>
      */
     public function resolve(Request $request): array
     {

@@ -88,9 +88,11 @@ it('resolves a RoutesResolver and custom response from container bindings', func
     $this->app->bind('custom.resolver.override-response', ConfigurableRateLimitResponse::class);
 
     ConfigurableRoutesResolver::$entries = [
-        [
-            'max_attempts' => 1,
-            'response' => 'custom.resolver.override-response',
+        'custom-routes-contract' => [
+            [
+                'max_attempts' => 1,
+                'response' => 'custom.resolver.override-response',
+            ],
         ],
     ];
 

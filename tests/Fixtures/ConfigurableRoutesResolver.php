@@ -24,13 +24,13 @@ final class ConfigurableRoutesResolver implements RoutesResolver
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array<mixed, mixed>
      */
     public function resolve(Request $request): array
     {
         self::$calls++;
 
-        /** @var array<int, array<string, mixed>> $entries */
+        /** @var array<mixed, mixed> $entries */
         $entries = self::$entries;
 
         return $entries;

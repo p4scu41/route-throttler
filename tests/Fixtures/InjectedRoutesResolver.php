@@ -20,16 +20,18 @@ final class InjectedRoutesResolver implements RoutesResolver
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array<string, list<array<string, mixed>>>
      */
     public function resolve(Request $request): array
     {
         self::$calls++;
 
         return [
-            [
-                'key' => $this->dependency->identifier,
-                'max_attempts' => 1,
+            'resolver-bound' => [
+                [
+                    'key' => $this->dependency->identifier,
+                    'max_attempts' => 1,
+                ],
             ],
         ];
     }
