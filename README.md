@@ -197,7 +197,7 @@ use P4scu41\RouteThrottler\Support\ThrottlerInspector;
 $inspector = app(ThrottlerInspector::class);
 
 // First entry of the "login" throttler, keyed by client IP.
-$state = $inspector->inspect('login', 1, 'example.com', 'ip', '203.0.113.50', maxAttempts: 10);
+$state = $inspector->inspect('login', 1, 'example.com', 'ip', '203.0.113.50');
 // ['key' => 'route-throttler:...', 'attempts' => 2, 'remaining' => 8, 'available_in' => 60]
 
 $inspector->clear('login', 1, 'example.com', 'ip', '203.0.113.50');
@@ -209,7 +209,7 @@ $inspector->clear('admin', '1.0', 'example.com', 'user', '42', routeIdentity: 'a
 | Method | Returns |
 | --- | --- |
 | `key(...)` | The cache key of the bucket. |
-| `inspect(..., ?int $maxAttempts = null)` | `key`, `attempts`, `remaining`, and `available_in` (seconds). Reading does not consume an attempt. |
+| `inspect(..., ?Request $request = null)` | `key`, `attempts`, `remaining`, and `available_in` (seconds). Reading does not consume an attempt. `remaining` is calculated from the configured effective `max_attempts` of the matching entry or route override. |
 | `clear(...)` | Resets the bucket's counter and timer, and returns its key. |
 
 All three take `$throttler`, `$bucketIndex`, `$host`, `$keyStrategy`, `$identifier`, and an optional `$routeIdentity`. They must match the values the middleware used, as described in [Bucket Scoping & Keys](#bucket-scoping--keys):
@@ -219,8 +219,9 @@ All three take `$throttler`, `$bucketIndex`, `$host`, `$keyStrategy`, `$identifi
 - **`$keyStrategy`:** `'ip'`, `'user'`, `'sanctum'`, or `'custom:<configured class or binding>'`.
 - **`$identifier`:** the resolved identity. For `sanctum`, include the prefix (`token:<id>`, `user:<id>`, or `ip:<ip>`).
 - **`$routeIdentity`:** pass it only for route overrides. Use the route name, or `METHOD|routeUri` for unnamed routes (`HEAD` counts as `GET`).
+- **`$request` (`inspect()` only):** pass the matching request when the entry uses a request-dependent `MaxAttemptsResolver` or `RoutesResolver`, or when a named route is overridden by a URI or method+URI key. Without it, static limits are read directly from configuration and request-dependent limits leave `remaining` as `null`.
 
-The inspector does not read your configuration and performs no authorization. `remaining` is `null` unless you pass `maxAttempts`, a mismatched argument points to a different (usually empty) bucket without an error, and any endpoint or command that calls `clear()` should be restricted to trusted operators.
+The inspector calculates `remaining` from your configuration and performs no authorization. `remaining` is `null` for unlimited entries and when a configured limit cannot be resolved; a mismatched argument points to a different (usually empty) bucket without an error and leaves `remaining` as `null` when it does not match a configured entry. Any endpoint or command that calls `clear()` should be restricted to trusted operators.
 
 ## Events
 
