@@ -103,7 +103,7 @@ final class LimitValueResolver
     }
 
     /**
-     * @return list<array<mixed>>
+     * @return array<mixed, mixed>
      */
     public function routes(string $configured, Request $request): array
     {
@@ -115,21 +115,11 @@ final class LimitValueResolver
 
         $value = $this->result($configured, $resolver, $request);
 
-        if (! is_array($value) || ! array_is_list($value)) {
-            throw new UnexpectedValueException("RoutesResolver [{$configured}] must return a list of override entry arrays.");
+        if (! is_array($value)) {
+            throw new UnexpectedValueException("RoutesResolver [{$configured}] must return a route-keyed map of override entries.");
         }
 
-        $entries = [];
-
-        foreach ($value as $index => $entry) {
-            if (! is_array($entry)) {
-                throw new UnexpectedValueException("RoutesResolver [{$configured}] must return a list of override entry arrays; entry at index {$index} is not an array.");
-            }
-
-            $entries[] = $entry;
-        }
-
-        return $entries;
+        return $value;
     }
 
     public function response(string $configured): RateLimitResponse

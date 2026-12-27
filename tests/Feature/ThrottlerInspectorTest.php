@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Cache\RateLimiter as RateLimiterInstance;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Route;
 use P4scu41\RouteThrottler\Support\BucketKey;
 use P4scu41\RouteThrottler\Support\ThrottlerInspector;
@@ -192,7 +193,9 @@ it('reports null remaining when a route name alone cannot determine the override
 });
 
 it('resolves request-dependent max attempts and route resolvers when a request is supplied', function () {
-    ConfigurableRoutesResolver::$entries = [['max_attempts' => 2]];
+    ConfigurableRoutesResolver::$entries = [
+        'exports/report' => [['max_attempts' => 2]],
+    ];
 
     config()->set('route-throttler', [
         'defaults' => [
@@ -213,6 +216,8 @@ it('resolves request-dependent max attempts and route resolvers when a request i
     /** @var ThrottlerInspector $inspector */
     $inspector = app(ThrottlerInspector::class);
     $request = Request::create('http://example.test/exports/report', 'GET');
+    $route = new RoutingRoute(['GET'], 'exports/report', static fn () => null);
+    $request->setRouteResolver(static fn () => $route);
 
     expect($inspector->inspect('dynamic-max', 1, 'example.test', 'ip', '203.0.113.63')['remaining'])->toBeNull()
         ->and($inspector->inspect('dynamic-routes', '1.0', 'example.test', 'ip', '203.0.113.63', 'GET|exports/report')['remaining'])->toBeNull()

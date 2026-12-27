@@ -134,11 +134,11 @@ Every bucket includes the normalized request host (`$request->getHost()`, lowerc
 
 ## Route Overrides
 
-A base entry's `routes` option can be a static array map or a `RoutesResolver` class-string / binding. Matched overrides **replace that base entry in place**; all entries in the override list must pass, and each entry independently inherits omitted options from its parent base entry (including `defaults` and `response`).
+A base entry's `routes` option can be a static array map or a `RoutesResolver` class-string / binding. Both use the same route-keyed map shape: keys identify routes and each value is one entry or a list of entries. Matched overrides **replace that base entry in place**; all entries in the override list must pass, and each entry independently inherits omitted options from its parent base entry (including `defaults` and `response`).
 
-### Static Map Key Syntax & Precedence
+### Map Key Syntax & Precedence
 
-Static map keys are syntax-validated at boot (unregistered routes/hosts are allowed and ignored at runtime). Whitespace and empty components are rejected. Each value is one entry array, or a non-empty list of entry arrays that must all pass (`['max_attempts' => 2]` is the same as `[['max_attempts' => 2]]`).
+Map keys are syntax-validated at boot for static configuration and at request time for `RoutesResolver` output (unregistered routes/hosts are allowed and ignored at runtime). Whitespace and empty components are rejected. Each value is one entry array, or a non-empty list of entry arrays that must all pass (`['max_attempts' => 2]` is the same as `[['max_attempts' => 2]]`).
 
 1. **Key forms:** route name (`admin.users.index`), `METHOD_uri` (`POST_users`, `POST_users/{user}`, `GET_/`), URI only (`users`, `users/{user}`, `/`), or any of these prefixed with `host:` (`example.com:admin.users.index`, `[::1]:users`).
 2. **Grammar notes:**
@@ -146,7 +146,7 @@ Static map keys are syntax-validated at boot (unregistered routes/hosts are allo
    - URIs omit the leading slash (except `/`) and include group prefixes (`parent/test2`, not `test2`).
    - Root keys match `^(?:[A-Z][A-Z0-9-]*_)?/$` (e.g. `GET_/`, `MKCOL_/`, `M-SEARCH_/`). Uppercase method enforcement applies unambiguously to root keys because non-root URI segments may contain lowercase letters and `_` (e.g. `admin_panel/users`).
    - Single-segment URIs without `/` or `{` allow only dot-separated runs of `[A-Za-z0-9_~-]` and reject `@me`, `.well-known`, `foo..bar`, `foo.`. URIs containing `/` or `{` allow `[A-Za-z0-9._~@-]` and placeholders like `{user}` / `{user?}` (e.g. `.well-known/openid-configuration`, `users/{user}.json`, `post-{id}`, `@{username}`).
-   - Hosts are exact DNS hostnames (max 253 chars, no wildcards, no trailing dot) or bracketed IPv6 literals, normalized to lowercase. Keys colliding after normalization throw `InvalidArgumentException`.
+   - Hosts are exact DNS hostnames (max 253 chars, no wildcards, no trailing dot) or bracketed IPv6 literals, normalized to lowercase. Keys colliding after normalization are rejected (`InvalidArgumentException` for static maps; `UnexpectedValueException` naming the resolver for dynamic output).
 
 Matching checks candidate keys in this order and uses the first match:
 
@@ -167,7 +167,32 @@ Bucket keys are `route-throttler:{sha1(encode($components))}` using JSON encodin
 
 ### Dynamic Overrides (`RoutesResolver`)
 
-Assign a `RoutesResolver` class-string/binding to a base entry's `routes` key. Unlike a static map, `resolve(Request $request): array` returns a sequential **list of override entry arrays** directly; returning `[]` keeps the base entry. The full result is validated before any bucket is checked or incremented; invalid shapes, unknown options, nested `routes`, invalid values/classes, or unavailable `sanctum` throw `UnexpectedValueException` naming the resolver.
+Assign a `RoutesResolver` class-string/binding to a base entry's `routes` key. `resolve(Request $request): array` returns the same route-keyed map as a static `routes` map, using the same key forms, matching precedence, single-entry shorthand, inheritance, and entry validation. Returning `[]` or a map with no key matching the current request keeps the base entry. The full map is validated before matching or checking any bucket; invalid keys, duplicate normalized keys, invalid shapes, unknown options, nested `routes`, invalid values/classes, or unavailable `sanctum` throw `UnexpectedValueException` naming the resolver.
+
+```php
+use Illuminate\Http\Request;
+use P4scu41\RouteThrottler\Contracts\RoutesResolver;
+use P4scu41\RouteThrottler\Support\MaxAttempts;
+
+final class UserRoutesResolver implements RoutesResolver
+{
+    public function resolve(Request $request): array
+    {
+        return [
+            'users.index' => [['max_attempts' => MaxAttempts::Unlimited]],
+            'users.show' => [['max_attempts' => 2]],
+            'POST_api/users' => [
+                [
+                    'key' => CustomKeyResolver::class,
+                    'max_attempts' => CustomMaxAttemptsResolver::class,
+                    'window_seconds' => CustomWindowSecondsResolver::class,
+                    'response' => CustomRateLimitResponse::class,
+                ],
+            ],
+        ];
+    }
+}
+```
 
 ## Runtime Behavior, Headers & Responses
 
@@ -224,7 +249,7 @@ All three take `$throttler`, `$bucketIndex`, `$host`, `$keyStrategy`, `$identifi
 The request must represent the **throttled client on the matched route**:
 
 - Resolvers read its user and input, so passing an admin's own request can apply the admin's limit to another user's bucket.
-- A hand-built `Request::create()` has no route, so static route overrides do not match and `remaining` is `null`.
+- A hand-built `Request::create()` has no route, so static and `RoutesResolver` route overrides do not match and `remaining` is `null`.
 - With a request, `$host` and `$routeIdentity` still select the bucket, but the request alone selects the limit. Keep them consistent.
 
 The inspector calculates `remaining` from your configuration and performs no authorization. `remaining` is `null` for unlimited entries and when a configured limit cannot be resolved; a mismatched argument points to a different (usually empty) bucket without an error and leaves `remaining` as `null` when it does not match a configured entry. Any endpoint or command that calls `clear()` should be restricted to trusted operators.
@@ -302,7 +327,9 @@ final class TenantRoutesResolver implements RoutesResolver
 {
     public function resolve(Request $request): array
     {
-        return $request->is('exports/*') ? [['max_attempts' => 2, 'window_seconds' => 300]] : [];
+        return $request->is('exports/*')
+            ? ['exports/report' => ['max_attempts' => 2, 'window_seconds' => 300]]
+            : [];
     }
 }
 
@@ -320,7 +347,7 @@ final class JsonRateLimitResponse implements RateLimitResponse
 ```
 
 - **DI & memoization:** resolvers/responses are resolved via Laravel's container. Each configured resolver is instantiated and `resolve()` is called **at most once per request**, memoized across entries/throttlers sharing that key.
-- **Validation & exceptions:** return values must be non-empty `string` (`KeyResolver`), `int >= 1` or `MaxAttempts::Unlimited` (`MaxAttemptsResolver`), `int >= 1` (`WindowSecondsResolver`), or `list<array>` (`RoutesResolver`); invalid results throw `UnexpectedValueException` naming the resolver. Exceptions thrown inside resolvers/responses propagate unchanged.
+- **Validation & exceptions:** return values must be non-empty `string` (`KeyResolver`), `int >= 1` or `MaxAttempts::Unlimited` (`MaxAttemptsResolver`), `int >= 1` (`WindowSecondsResolver`), or a route-keyed override map (`RoutesResolver`); invalid results throw `UnexpectedValueException` naming the resolver. Exceptions thrown inside resolvers/responses propagate unchanged.
 - **Container binding timing:** Laravel boots package providers before application providers. Register custom container bindings in a provider's `register()` method, not `boot()`, so boot validation can verify them.
 
 ## Boot Validation

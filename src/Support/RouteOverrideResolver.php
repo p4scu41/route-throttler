@@ -137,11 +137,75 @@ final class RouteOverrideResolver
         }
 
         if (is_string($entry->routes)) {
-            $entries = $resolvers->routes($entry->routes, $request);
-
-            return $entries === [] ? null : $entries;
+            return $this->matcher->match(
+                $this->validatedResolverRoutes($entry, $entry->routes, $request, $resolvers),
+                $request,
+            );
         }
 
         return null;
+    }
+
+    /**
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function validatedResolverRoutes(
+        ThrottlerEntry $entry,
+        string $resolverName,
+        Request $request,
+        LimitValueResolver $resolvers,
+    ): array {
+        $rawRoutes = $resolvers->routes($resolverName, $request);
+
+        if ($rawRoutes === []) {
+            return [];
+        }
+
+        $basePath = "route-throttler.throttlers.{$entry->throttler}.entry-{$entry->position}.routes";
+
+        try {
+            $normalizedRoutes = [];
+
+            foreach ($this->matcher->normalizeRouteEntries($rawRoutes, $basePath) as $routeEntry) {
+                $routePath = $routeEntry['path'];
+                $overrideList = $routeEntry['value'];
+                $this->matcher->validateOverrideList($overrideList, $routePath);
+
+                $normalizedList = [];
+
+                /** @var array<mixed> $overrideEntry */
+                foreach ($overrideList as $index => $overrideEntry) {
+                    $merged = array_replace([
+                        'key' => $entry->key,
+                        'max_attempts' => $entry->maxAttempts,
+                        'window_seconds' => $entry->windowSeconds,
+                        'response' => $entry->response,
+                    ], $overrideEntry);
+
+                    $this->validateDynamicBindings($merged, $resolvers);
+
+                    /** @var array<string, mixed> $normalizedEntry */
+                    $normalizedEntry = $this->gate->validateEntry(
+                        $merged,
+                        "{$routePath}.{$index}",
+                        allowRoutes: false,
+                        requireSanctumAvailability: true,
+                        resolveContainerBindings: false,
+                    );
+
+                    $normalizedList[] = $normalizedEntry;
+                }
+
+                $normalizedRoutes[$routeEntry['normalizedKey']] = $normalizedList;
+            }
+        } catch (InvalidArgumentException $exception) {
+            throw new UnexpectedValueException(
+                "RoutesResolver [{$resolverName}] returned an invalid route override map: {$exception->getMessage()}",
+                0,
+                $exception,
+            );
+        }
+
+        return $normalizedRoutes;
     }
 }

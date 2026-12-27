@@ -19,7 +19,7 @@ final class TracksCallsRoutesResolver implements RoutesResolver
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return array<string, list<array<string, mixed>>>
      */
     public function resolve(Request $request): array
     {
