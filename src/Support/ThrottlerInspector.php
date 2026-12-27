@@ -16,6 +16,7 @@ final class ThrottlerInspector
         private readonly DefinitionResolver $definitions,
         private readonly RouteOverrideResolver $overrides,
         private readonly Container $container,
+        private readonly RouteOverrideMatcher $matcher,
     ) {}
 
     public function key(
@@ -232,29 +233,21 @@ final class ThrottlerInspector
     private function matchRouteIdentity(array $routes, string $host, string $routeIdentity): ?array
     {
         $host = RequestHost::normalize($host);
-        $candidates = [];
-        $separator = strpos($routeIdentity, '|');
+        [$method, $uri] = str_contains($routeIdentity, '|')
+            ? explode('|', $routeIdentity, 2)
+            : ['', null];
+        $routeName = $uri === null ? $routeIdentity : null;
 
-        if ($separator === false) {
-            $candidates[] = $host.':'.$routeIdentity;
-            $candidates[] = $routeIdentity;
-        } else {
-            $method = strtoupper(substr($routeIdentity, 0, $separator));
-            $uri = substr($routeIdentity, $separator + 1);
-            $methods = $method === 'HEAD' ? ['HEAD', 'GET'] : [$method];
-
-            foreach ($methods as $candidateMethod) {
-                $candidates[] = $host.':'.$candidateMethod.'_'.$uri;
+        // A name alone cannot rule out a `host:METHOD_uri` or `host:uri` key, which would win over `name`.
+        if ($routeName !== null && ! array_key_exists($host.':'.$routeName, $routes)) {
+            foreach (array_keys($routes) as $key) {
+                if (str_starts_with((string) $key, $host.':')) {
+                    return null;
+                }
             }
-
-            $candidates[] = $host.':'.$uri;
-
-            foreach ($methods as $candidateMethod) {
-                $candidates[] = $candidateMethod.'_'.$uri;
-            }
-
-            $candidates[] = $uri;
         }
+
+        $candidates = $this->matcher->candidateKeys($host, $routeName, $uri, $method);
 
         foreach ($candidates as $candidate) {
             if (array_key_exists($candidate, $routes)) {

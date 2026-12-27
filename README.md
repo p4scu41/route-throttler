@@ -219,7 +219,13 @@ All three take `$throttler`, `$bucketIndex`, `$host`, `$keyStrategy`, `$identifi
 - **`$keyStrategy`:** `'ip'`, `'user'`, `'sanctum'`, or `'custom:<configured class or binding>'`.
 - **`$identifier`:** the resolved identity. For `sanctum`, include the prefix (`token:<id>`, `user:<id>`, or `ip:<ip>`).
 - **`$routeIdentity`:** pass it only for route overrides. Use the route name, or `METHOD|routeUri` for unnamed routes (`HEAD` counts as `GET`).
-- **`$request` (`inspect()` only):** pass the matching request when the entry uses a request-dependent `MaxAttemptsResolver` or `RoutesResolver`, or when a named route is overridden by a URI or method+URI key. Without it, static limits are read directly from configuration and request-dependent limits leave `remaining` as `null`.
+- **`$request` (`inspect()` only):** needed for a request-dependent `MaxAttemptsResolver` or `RoutesResolver`, and for a named route overridden by a URI or method+URI key. Without it, static limits are read from configuration and request-dependent limits leave `remaining` as `null`. So does a route name when the map has `host:` keys for that host but no `host:name` key.
+
+The request must represent the **throttled client on the matched route**:
+
+- Resolvers read its user and input, so passing an admin's own request can apply the admin's limit to another user's bucket.
+- A hand-built `Request::create()` has no route, so static route overrides do not match and `remaining` is `null`.
+- With a request, `$host` and `$routeIdentity` still select the bucket, but the request alone selects the limit. Keep them consistent.
 
 The inspector calculates `remaining` from your configuration and performs no authorization. `remaining` is `null` for unlimited entries and when a configured limit cannot be resolved; a mismatched argument points to a different (usually empty) bucket without an error and leaves `remaining` as `null` when it does not match a configured entry. Any endpoint or command that calls `clear()` should be restricted to trusted operators.
 

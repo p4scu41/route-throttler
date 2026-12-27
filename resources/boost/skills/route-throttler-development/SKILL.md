@@ -248,6 +248,8 @@ $inspector->clear('login', 1, 'example.com', 'ip', '203.0.113.50');
 - Strategy: `ip`, `user`, `sanctum`, or `custom:<configured class or binding>`.
 - Overrides also need `routeIdentity:`, the route name, or `METHOD|uri` for unnamed routes.
 - Pass `$request` to `inspect()` when the entry uses a request-dependent `MaxAttemptsResolver` or `RoutesResolver`, or when a named route is overridden by a URI or method+URI key. Otherwise `remaining` is `null` for request-dependent and unlimited limits.
+- `$request` must be the throttled client's request on the matched route: its user and route select the limit, not `$host` or `routeIdentity:`. A hand-built request has no route, so static overrides give `null`.
+- A route name also gives `null` when the map has `host:` keys for that host but no `host:name` key.
 - A wrong argument reads an empty bucket instead of failing.
 
 ## 9. Verify

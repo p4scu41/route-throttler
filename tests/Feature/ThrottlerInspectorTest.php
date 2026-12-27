@@ -174,6 +174,23 @@ it('matches static override max attempts by host and route identity precedence',
         ->and($inspector->inspect('api', '1.0', 'other.test', 'ip', '203.0.113.62', 'HEAD|users')['remaining'])->toBe(8);
 });
 
+it('reports null remaining when a route name alone cannot determine the override', function () {
+    config()->set('route-throttler.throttlers', [
+        'api' => [
+            'max_attempts' => 10,
+            'routes' => [
+                'example.test:users' => [['max_attempts' => 2]],
+                'users.index' => [['max_attempts' => 8]],
+            ],
+        ],
+    ]);
+
+    $inspector = app(ThrottlerInspector::class);
+
+    expect($inspector->inspect('api', '1.0', 'example.test', 'ip', '203.0.113.65', 'users.index')['remaining'])->toBeNull()
+        ->and($inspector->inspect('api', '1.0', 'other.test', 'ip', '203.0.113.65', 'users.index')['remaining'])->toBe(8);
+});
+
 it('resolves request-dependent max attempts and route resolvers when a request is supplied', function () {
     ConfigurableRoutesResolver::$entries = [['max_attempts' => 2]];
 

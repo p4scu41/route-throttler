@@ -30,7 +30,17 @@ final class RouteOverrideMatcher
      */
     public function match(array $routes, Request $request): ?array
     {
-        foreach ($this->candidateKeys($request) as $candidate) {
+        $route = $request->route();
+        $isRoute = $route instanceof Route;
+
+        $candidates = $this->candidateKeys(
+            RequestHost::fromRequest($request),
+            $isRoute ? RouteIdentity::stableName($route) : null,
+            $isRoute ? $route->uri() : null,
+            $request->getMethod(),
+        );
+
+        foreach ($candidates as $candidate) {
             if (array_key_exists($candidate, $routes)) {
                 return $routes[$candidate];
             }
@@ -207,21 +217,13 @@ final class RouteOverrideMatcher
     }
 
     /**
+     * The override keys that apply to a route, most specific first.
+     *
      * @return list<string>
      */
-    private function candidateKeys(Request $request): array
+    public function candidateKeys(string $host, ?string $routeName, ?string $routeUri, string $method): array
     {
-        $host = RequestHost::fromRequest($request);
-        $route = $request->route();
-        $routeName = null;
-        $routeUri = null;
-
-        if ($route instanceof Route) {
-            $routeName = RouteIdentity::stableName($route);
-            $routeUri = $route->uri();
-        }
-
-        $method = strtoupper($request->getMethod());
+        $method = strtoupper($method);
         $methods = $method === 'HEAD' ? ['HEAD', 'GET'] : [$method];
         $methodUris = $routeUri === null
             ? []
